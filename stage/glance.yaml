@@ -1,0 +1,60 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: glance-api
+  namespace: image-tests
+spec:
+  replicas: 1
+  progressDeadlineSeconds: 240
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app: glance-api
+  template:
+    metadata:
+      labels:
+        app: glance-api
+    spec:
+      automountServiceAccountToken: false
+      containers:
+        - name: api
+          image: registry.example.invalid/lab/glance-api:replace-me
+          env:
+            - name: KOLLA_CONFIG_STRATEGY
+              value: COPY_ALWAYS
+          ports:
+            - name: api
+              containerPort: 9292
+          readinessProbe:
+            tcpSocket:
+              port: api
+            periodSeconds: 5
+          volumeMounts:
+            - name: config
+              mountPath: /var/lib/kolla/config_files
+              readOnly: true
+            - name: logs
+              mountPath: /var/log/kolla
+            - name: data
+              mountPath: /var/lib/glance
+      volumes:
+        - name: config
+          secret:
+            secretName: glance-stage-v1
+        - name: logs
+          emptyDir: {}
+        - name: data
+          emptyDir: {}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: glance-api
+  namespace: image-tests
+spec:
+  selector:
+    app: glance-api
+  ports:
+    - port: 9292
+      targetPort: api
