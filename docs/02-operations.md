@@ -1,61 +1,55 @@
 # 2 · Operate the cloud
 
-## Goal
+Use Terraform to boot a second VM on the same network. Then watch what happens when the only compute node stops accepting new work.
 
-Recreate a tenant workload with Terraform. Observe what happens when the only compute node stops accepting new work.
+## Boot and verify
 
-## Commands
-
-From the repository root on the host, use Bash and [install Terraform](https://developer.hashicorp.com/terraform/install) if needed. Restore the CLI environment in each new shell.
+Install [Terraform](https://developer.hashicorp.com/terraform/install) on the host. From the repository root in Bash, load the CLI profile in each new session.
 
 ```bash
 source .venv/bin/activate
-export OS_CLIENT_CONFIG_FILE=$PWD/private/clouds.yaml OS_CLOUD=kolla-admin
-export TF_VAR_image_id=$(openstack image show debian-13 -f value -c id)
-export TF_VAR_flavor_id=$(openstack flavor show lab.small -f value -c id)
+export OS_CLIENT_CONFIG_FILE="$PWD/private/clouds.yaml" OS_CLOUD=kolla-admin
 terraform -chdir=tenant init
 terraform -chdir=tenant apply
-python3 tenant/boot.py "$(terraform -chdir=tenant output -raw server_id)"
+server=$(terraform -chdir=tenant output -raw server_id)
+python3 tenant/boot.py "$server"
 ```
 
-`ACTIVE` only means Nova started a VM. The check also waits for a line that Debian prints at the end of its first boot. Confirm that the same server is a hardware-accelerated VM on `cloud01`:
+[Terraform](../tenant/main.tf) passes cloud-init instructions on a config drive. Nova reports `ACTIVE` before Debian finishes booting. The check waits for `LAB_DEBIAN_READY` in the console. If it fails, run `openstack console log show debian13-test`.
+
+To check acceleration, inspect the domain for that exact server. Expect `type='kvm'`.
 
 ```bash
-ssh lab@10.77.0.11 sudo docker exec nova_libvirt virsh dumpxml \
-  "$(terraform -chdir=tenant output -raw server_id)" | grep '<domain type'
+ssh lab@10.77.0.11 sudo docker exec nova_libvirt virsh dumpxml "$server" | grep '<domain type'
 ```
 
-Expect `type='kvm'`. `qemu` would mean slow software emulation.
+## Pause scheduling
 
-### Take the compute node out for maintenance
+List the compute hosts. Use the actual host name in both `service set` commands if it differs from `cloud01`.
 
 ```bash
 openstack compute service list --service nova-compute
 openstack compute service set --disable --disable-reason maintenance cloud01 nova-compute
-openstack server create blocked --flavor lab.small --image debian-13 --network debian-lab --wait
-openstack server show blocked -c status -c fault
-openstack server list
+openstack server create blocked --flavor lab.small --image debian-13 --network first-net --wait
 ```
 
-Use the compute hostname from the list if it differs from `cloud01`. Expect `blocked` to fail with "No valid host" while the Terraform VM keeps running. Then recover:
+Expect the last command to fail. Check the fault and the existing VM, then **re-enable scheduling** even if the failure looks different.
 
 ```bash
+openstack server show blocked -c status -c fault
+openstack server list
 openstack compute service set --enable cloud01 nova-compute
 openstack server delete blocked --wait
-terraform -chdir=tenant apply -replace=openstack_compute_instance_v2.lab
-python3 tenant/boot.py "$(terraform -chdir=tenant output -raw server_id)"
 ```
 
-Be able to explain how this differs from the node failing.
+## Prove recovery
 
-## Troubleshooting
+```bash
+terraform -chdir=tenant apply -replace=openstack_compute_instance_v2.lab
+python3 tenant/boot.py "$(terraform -chdir=tenant output -raw server_id)"
+terraform -chdir=tenant plan
+```
 
-If the boot check fails, inspect `openstack console log show debian13-test`. If maintenance is interrupted, re-enable scheduling before retrying.
-
-## Verification
-
-Record the fault, the successful boot check and a clean `terraform -chdir=tenant plan`. Remove the Terraform resources with `terraform -chdir=tenant destroy` when finished.
-
-For more practice, create a project and user in Horizon and change a quota. Explore routers and floating IPs once you have an external tenant network. Try volume snapshots after enabling Cinder. Neither extension is required for the next project.
+Record the fault, whether the existing VM stayed up, and the new boot result. Expect a clean plan. Remove just the Terraform VM with `terraform -chdir=tenant destroy`.
 
 **Observed result** — pending.

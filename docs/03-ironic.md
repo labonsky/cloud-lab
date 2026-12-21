@@ -6,23 +6,38 @@ Ironic installs Debian on a machine it controls through Redfish and PXE. The mac
 
 ## Commands
 
-### Enable Ironic, on cloud01
+### Enable Ironic
+
+On the host, copy the optional configuration and log into `cloud01`.
+
+```bash
+scp kolla/globals.d/20-ironic.yml lab@10.77.0.11:
+ssh lab@10.77.0.11
+```
+
+On `cloud01`, download and verify both agent files before enabling Ironic.
 
 ```bash
 source ~/kolla/bin/activate && cd ~
 mkdir -p /etc/kolla/config/ironic
-url=https://tarballs.opendev.org/openstack/ironic-python-agent/dib/files/ipa-debian-stable-2026.1
-for f in kernel initramfs; do
-  curl -fL "$url.$f" -o "/etc/kolla/config/ironic/ironic-agent.$f"
-  sum=$(sha256sum "/etc/kolla/config/ironic/ironic-agent.$f" | cut -d' ' -f1)
-  curl -fsSL "$url.$f.sha256" | grep -q "$sum" && echo "$f checksum ok" || echo "$f checksum WRONG"
-done
+(
+  set -e
+  cd /etc/kolla/config/ironic
+  url=https://tarballs.opendev.org/openstack/ironic-python-agent/dib/files
+  for ext in kernel initramfs; do
+    file=ipa-debian-stable-2026.1.$ext
+    curl -fsSLO "$url/$file"
+    curl -fsSLO "$url/$file.sha256"
+    sha256sum -c "$file.sha256"
+    mv "$file" "ironic-agent.$ext"
+  done
+)
 ```
 
-Continue only if both checksums are ok.
+Continue only after both checks print `OK`.
 
 ```bash
-cp ~/globals.d/20-ironic.yml /etc/kolla/globals.d/
+cp ~/20-ironic.yml /etc/kolla/globals.d/
 kolla-ansible prechecks -i all-in-one
 kolla-ansible deploy -i all-in-one
 ```
@@ -30,16 +45,12 @@ kolla-ansible deploy -i all-in-one
 Nodes boot on the isolated provider network, so give `cloud01` an address there. This is how they reach Ironic.
 
 ```bash
-sudo tee /etc/systemd/network/50-br-ex.network >/dev/null <<'EOF'
-[Match]
-Name=br-ex
-[Network]
-Address=10.78.0.1/24
-ConfigureWithoutCarrier=yes
-EOF
-sudo networkctl reload
+sudo ip link set br-ex up
+sudo ip address replace 10.78.0.1/24 dev br-ex
 ip -br addr show br-ex
 ```
+
+This address is temporary. Reapply it after rebooting `cloud01` or recreating `br-ex`. Run `exit` to return to the host.
 
 ### Create the node, on the host
 
@@ -94,7 +105,7 @@ openstack flavor create lab.metal --vcpus 2 --ram 4096 --disk 19 \
   --property resources:MEMORY_MB=0 --property resources:DISK_GB=0
 openstack keypair create lab --public-key ~/.ssh/id_ed25519.pub
 openstack server create metal-1 --flavor lab.metal --image debian-13 --network baremetal \
-  --key-name lab --config-drive true --wait
+  --key-name lab --use-config-drive --wait
 openstack baremetal node show bm01 -c provision_state -c instance_uuid
 ```
 
@@ -112,6 +123,6 @@ Confirm that the node is `active`, SSH works, and after `openstack server delete
 
 Check DHCP and PXE with `sudo tcpdump -ni prov0 port 67 or port 69` on `cloud01`, then `/var/log/kolla/ironic/` in the Docker volume `kolla_logs`.
 
-**Undo:** delete the server, then `openstack baremetal node delete bm01` and `sudo host/lab.sh delete bm01`.
+To retire the node, wait for `available`, run `openstack baremetal node manage bm01 --wait`, then `openstack baremetal node delete bm01`. Stop the emulator before `sudo host/lab.sh delete bm01`.
 
 **Observed result** — pending.

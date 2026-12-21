@@ -58,6 +58,7 @@ check() {
   report "nested virtualization enabled" is_nested
   report "70 GiB of memory free, enough to create cloud01" has_memory
   for tool in $TOOLS; do report "$tool installed" command -v "$tool"; done
+  report "system libvirt reachable" virsh list --all
   report "SSH public key found" ssh_key
   report "10.77.0.0/24 and 10.78.0.0/24 not used elsewhere" subnets_free
   return "$bad"
@@ -67,15 +68,19 @@ ssh_key() {
   local file
   file=$(getent passwd "${SUDO_USER:-$(id -un)}" | cut -d: -f6)/.ssh/id_ed25519.pub
   [ -s "$file" ] || die "no public key at $file. Create one with: ssh-keygen -t ed25519"
-  head -n1 "$file"
+  # Ignore the optional comment, which can contain YAML quoting characters.
+  awk 'NR == 1 {if (NF < 2) exit 1; print $1, $2}' "$file" || die "Invalid public key in $file"
 }
 
 # Downloads once and then stays fixed, so every rebuild uses the same image.
 base_image() {
   local want got
-  if [ -f "$DIR/$IMAGE" ]; then return; fi
+  if [ -s "$DIR/$IMAGE" ]; then
+    qemu-img info -f qcow2 "$DIR/$IMAGE" >/dev/null || die "Cannot open cached image $DIR/$IMAGE"
+    return
+  fi
   curl -fL --output "$DIR/$IMAGE.part" "$IMAGE_URL/$IMAGE"
-  want=$(curl -fsSL "$IMAGE_URL/SHA512SUMS" | awk -v f="$IMAGE" '$2 == f {print $1}')
+  want=$(curl -fsSL "$IMAGE_URL/SHA512SUMS" | awk -v f="$IMAGE" '{sub(/^\*/, "", $2); sub(/^\.\//, "", $2)} $2 == f {print $1}')
   got=$(sha512sum "$DIR/$IMAGE.part" | cut -d' ' -f1)
   if [ -z "$want" ] || [ "$want" != "$got" ]; then die "image checksum does not match"; fi
   mv "$DIR/$IMAGE.part" "$DIR/$IMAGE"
@@ -102,7 +107,6 @@ exists() {
 # Stops unless the VM carries our mark and all its disks are ours. A matching name is not enough.
 require_ours() {
   local path paths
-  if ! exists; then return; fi   # Only leftover files in our own folder, if anything.
   if [ "$(virsh desc "$name" --config)" != "$MARK" ]; then
     die "$name was not created by this script. Nothing was changed."
   fi
@@ -139,7 +143,7 @@ ethernets:
     match: {macaddress: "$mac:00"}
     set-name: mgmt0
     addresses: [$address/24]
-    routes: [{to: default, via: 10.77.0.1}]
+    routes: [{to: 0.0.0.0/0, via: 10.77.0.1}]
     nameservers: {addresses: [10.77.0.1]}
 NET
   if [ "$name" = cloud01 ]; then
@@ -161,7 +165,7 @@ install_vm() { # EXTRA VIRT-INSTALL OPTIONS...
     --disk "path=$disk,format=qcow2,bus=virtio" "$@"
 }
 
-create() {
+create() (
   local key tmp nics
   if exists; then die "$name already exists"; fi
   if [ -e "$disk" ]; then
@@ -181,20 +185,21 @@ create() {
   key=$(ssh_key)
   qemu-img create -q -f qcow2 -F qcow2 -b "$DIR/$IMAGE" "$disk" "$size"
   tmp=$(mktemp -d)
+  trap 'rm -rf "$tmp"' EXIT
   user_data "$key" > "$tmp/user-data"
   network_config > "$tmp/network-config"
   printf 'instance-id: %s-%s\nlocal-hostname: %s\n' "$name" "$(date +%s)" "$name" > "$tmp/meta-data"
   cloud-localds --network-config="$tmp/network-config" "$seed" "$tmp/user-data" "$tmp/meta-data"
-  rm -r "${tmp:?}"
   nics=(--network "network=lab-mgmt,model=virtio,mac=$mac:00")
   if [ "$name" = cloud01 ]; then nics+=(--network "network=lab-provider,model=virtio,mac=$mac:01"); fi
   install_vm --import --noautoconsole --disk "path=$seed,device=cdrom" "${nics[@]}"
   echo "When it has booted: ssh lab@$address"
   echo "After a rebuild, clear the old host key first: ssh-keygen -R $address"
-}
+)
 
 delete() {
   if exists; then
+    require_ours
     virsh destroy "$name" >/dev/null 2>&1 || true
     virsh undefine "$name" --nvram
   fi
@@ -209,7 +214,6 @@ main() {
   esac
   [ "$(id -u)" -eq 0 ] || die "run this command with sudo"
   spec "${2:-}"
-  if [ "$1" != create ]; then require_ours; fi
   if [ "$1" != delete ]; then preflight; fi
   if [ "$1" != create ]; then delete; fi
   if [ "$1" != delete ]; then create; fi

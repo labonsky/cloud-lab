@@ -52,7 +52,8 @@ class HostScriptTests(unittest.TestCase):
         self.log = self.root / "log"
         self.log.touch()
         self.key.write_text("ssh-ed25519 AAAA me@host\n")
-        (self.images / "debian-13-generic-amd64.qcow2").touch()
+        self.base = self.images / "debian-13-generic-amd64.qcow2"
+        self.base.write_bytes(b"image")
         shutil.copytree(ROOT / "host", self.root / "host")
         script = self.root / "host/lab.sh"
         text = script.read_text()
@@ -71,9 +72,9 @@ class HostScriptTests(unittest.TestCase):
         path.write_text(f'#!/bin/bash\necho "{name} $*" >> "{self.log}"\n{body}\n')
         path.chmod(0o755)
 
-    def bash(self, *args):
+    def bash(self, *args, **env):
         return subprocess.run(["bash", *args], cwd=self.root, text=True, capture_output=True,
-                              env={**os.environ, "PATH": f"{self.bin}:{os.environ['PATH']}"})
+                              env={**os.environ, **env, "PATH": f"{self.bin}:{os.environ['PATH']}"})
 
     def lab(self, *args):
         return self.bash("host/lab.sh", *args)
@@ -161,6 +162,42 @@ esac""")
         for line in installs:
             self.assertIn(f"--metadata description={MARK}", line)
 
+    def test_cached_image_and_checksum(self):
+        self.tool("virsh")
+        self.base.write_bytes(b"")
+        self.tool("curl", """if [ "$1" = -fL ]; then
+  printf image > "$3"
+else
+  printf image | sha512sum | sed 's/  -$/ *debian-13-generic-amd64.qcow2/'
+fi""")
+        result = self.lab("create", "cloud01")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.base.read_bytes(), b"image")
+
+    def test_unreadable_cache_stops_rebuild(self):
+        self.virsh()
+        (self.images / "cloud01.qcow2").touch()
+        self.tool("qemu-img", "exit 1")
+        self.assert_untouched(self.lab("rebuild", "cloud01"))
+
+    def test_bad_image_does_not_replace_running_vm(self):
+        self.virsh()
+        self.base.unlink()
+        (self.images / "cloud01.qcow2").touch()
+        self.tool("curl", 'if [ "$1" = -fL ]; then echo bad > "$3"; fi')
+        self.assert_untouched(self.lab("rebuild", "cloud01"))
+        self.assertFalse(self.base.exists())
+
+    def test_seed_cleanup_after_failure(self):
+        self.tool("virsh")
+        self.tool("cloud-localds", "exit 1")
+        self.key.write_text('ssh-ed25519 AAAA name "with quotes"')
+        self.assertEqual(self.sourced("ssh_key").stdout.strip(), "ssh-ed25519 AAAA")
+        tmp = self.root / "tmp"
+        tmp.mkdir()
+        self.assertNotEqual(self.bash("host/lab.sh", "create", "cloud01", TMPDIR=str(tmp)).returncode, 0)
+        self.assertEqual(list(tmp.iterdir()), [])
+
     def test_cloud_init_values(self):
         key = "ssh-ed25519 AAAA/b+c me&you@host"
         text = self.sourced('spec cloud01; user_data "$1"', key).stdout
@@ -168,6 +205,75 @@ esac""")
         self.assertNotIn("@NAME@", text)
         self.assertIn("prov0", self.sourced("spec cloud01; network_config").stdout)
         self.assertNotIn("prov0", self.sourced("spec k8s01; network_config").stdout)
+
+    def mock_deploy(self):
+        script = (ROOT / "host/openstack.sh").read_text()
+        for old, new in [("EUID == 0", "0"), ("/var/lib/libvirt/images/cloud-lab", str(self.images))]:
+            self.assertEqual(script.count(old), 1)
+            script = script.replace(old, new)
+        (self.root / "host/openstack.sh").write_text(script)
+        self.tool("ssh", """
+if [ "$2" = "bash -se" ]; then
+  bash -n || exit 1
+  exit "${DEPLOY_RC:-0}"
+fi
+echo 'clouds: {}'
+""")
+        self.tool("scp")
+        self.tool("python3", "mkdir -p .venv/bin && touch .venv/bin/activate")
+        self.tool("pip")
+        self.tool("sudo", "echo image")
+        self.tool("openstack", """
+case "$2" in
+  list) [ "$1" != "${FAIL_LIST:-}" ] || exit 1
+        if [ -f "$1" ]; then cat "$1"; fi ;;
+  create) echo "$3" > "$1" ;;
+  show) echo "${IMAGE_STATUS:-active}" ;;
+esac
+""")
+
+    def test_retry_finishes_partial_setup_once(self):
+        self.mock_deploy()
+        self.assertNotEqual(self.bash("host/openstack.sh", FAIL_LIST="network").returncode, 0)
+        self.assertFalse((self.root / "network").exists())
+        self.assertFalse(list((self.root / "private").glob("debian.*")))
+        result = self.bash("host/openstack.sh")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        for kind in ("image", "flavor", "network", "subnet"):
+            self.assertEqual(self.log.read_text().count(f"openstack {kind} create "), 1)
+
+    def test_image_upload_without_sudo_when_readable(self):
+        self.mock_deploy()
+        self.assertEqual(self.bash("host/openstack.sh").returncode, 0)
+        self.assertNotIn("\nsudo ", self.log.read_text())
+        self.assertIn(f"--file {self.base}", self.log.read_text())
+
+    def test_incomplete_image_explains_the_fix(self):
+        self.mock_deploy()
+        result = self.bash("host/openstack.sh", IMAGE_STATUS="queued")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("openstack image delete debian-13", result.stderr)
+
+    def test_first_boot_warnings_do_not_stop_setup(self):
+        script = (ROOT / "host/openstack.sh").read_text()
+        guest = script.split("<<'GUEST'\n")[1].split("\nGUEST")[0]
+        self.assertEqual(guest.count("[ ! -c /dev/kvm ]"), 1)
+        guest = guest.replace("[ ! -c /dev/kvm ]", "false")
+        self.tool("hostname", "echo cloud01")
+        self.tool("ip")
+        self.tool("sudo", "exit 9")   # Stop at the first install step.
+        for code, continues, message in ((0, True, ""), (2, True, "warnings"), (1, False, "First boot failed")):
+            with self.subTest(code=code):
+                self.log.write_text("")
+                self.tool("cloud-init", f"exit {code}")
+                result = self.bash("-ec", guest, HOME=str(self.root))
+                self.assertEqual("sudo apt-get" in self.log.read_text(), continues)
+                self.assertIn(message, result.stderr)
+
+    def test_failed_deploy_stops_before_cli(self):
+        self.mock_deploy()
+        self.assertNotEqual(self.bash("host/openstack.sh", DEPLOY_RC="1").returncode, 0)
+        self.assertNotIn("openstack ", self.log.read_text())
 
 
 class RepoTests(unittest.TestCase):

@@ -51,10 +51,10 @@ url=http://$(sudo k3s kubectl get service hello -o jsonpath='{.spec.clusterIP}')
 curl -fsS --retry 5 --retry-connrefused "$url"
 sudo k3s kubectl set env deployment/hello VERSION=v2
 sudo k3s kubectl rollout status deployment/hello
-curl -fsS "$url"
+curl -fsS --retry 5 --retry-connrefused "$url"
 sudo k3s kubectl rollout undo deployment/hello
 sudo k3s kubectl rollout status deployment/hello
-curl -fsS "$url"
+curl -fsS --retry 5 --retry-connrefused "$url"
 ```
 
 Then delete the pod and watch Kubernetes replace it:
@@ -64,7 +64,7 @@ sudo k3s kubectl get pods -l app=hello
 sudo k3s kubectl delete pod -l app=hello
 sudo k3s kubectl rollout status deployment/hello
 sudo k3s kubectl get pods -l app=hello
-curl -fsS "$url"
+curl -fsS --retry 5 --retry-connrefused "$url"
 ```
 
 ## Troubleshooting
@@ -73,6 +73,6 @@ Use `sudo k3s kubectl describe pods` for image and readiness errors. Check `sudo
 
 ## Verification
 
-Record the three responses. Expect `v1`, `v2`, then `v1`. Explain why the pod name changed but the service address did not. For storage practice, mount a PVC and check whether a file survives pod replacement. Clean up the API with `sudo k3s kubectl delete service/hello deployment/hello`.
+Expect `v1`, `v2`, then `v1` after rollback and again after replacement. Explain why the pod name changed but the service address did not. For storage practice, mount a PVC and check whether a file survives pod replacement. Clean up the API with `sudo k3s kubectl delete service/hello deployment/hello`.
 
 **Observed result** — pending.
