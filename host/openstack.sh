@@ -66,7 +66,7 @@ if missing image debian-13; then
   # libvirt storage can be root-only. Upload a temporary copy as the normal user.
   copy=$(mktemp private/debian.XXXXXX)
   trap 'rm -f "$copy"' EXIT
-  sudo cat "$image" > "$copy"
+  sudo install -m 600 -o "$(id -un)" "$image" "$copy"
   openstack image create debian-13 --public --disk-format qcow2 --container-format bare --file "$copy"
 fi
 if [ "$(openstack image show debian-13 -f value -c status)" != active ]; then
