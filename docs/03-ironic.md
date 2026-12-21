@@ -1,8 +1,12 @@
 # 3 · Bare metal
 
-**Goal:** Ironic installs Debian on a machine it controls through Redfish and PXE. The machine is a VM, but Ironic treats it like a server.
+## Goal
 
-## Enable Ironic, on cloud01
+ Ironic installs Debian on a machine it controls through Redfish and PXE. The machine is a VM, but Ironic treats it like a server.
+
+## Commands
+
+### Enable Ironic, on cloud01
 
 ```bash
 source ~/kolla/bin/activate && cd ~
@@ -31,9 +35,10 @@ sudo networkctl reload
 ip -br addr show br-ex
 ```
 
-## Create the node, on the host
+### Create the node, on the host
 
 ```bash
+sudo apt install python3-libvirt
 sudo host/lab.sh create bm01
 python3 -m venv --system-site-packages .venv-bmc
 .venv-bmc/bin/pip install sushy-tools
@@ -42,11 +47,14 @@ python3 -m venv --system-site-packages .venv-bmc
 
 Leave the emulator running. It has no password, so keep it on this address only.
 
-## Enrol and deploy, from the host
+### Enrol and deploy, from the host
 
-Use a second terminal with the settings from milestone 2.
+On the host, open a second Bash terminal in the repo root.
 
 ```bash
+source .venv/bin/activate
+export OS_CLIENT_CONFIG_FILE=$PWD/private/clouds.yaml OS_CLOUD=kolla-admin
+pip install python-ironicclient -c https://releases.openstack.org/constraints/upper/2026.1
 openstack network create baremetal --share --provider-network-type flat --provider-physical-network physnet1
 openstack subnet create baremetal --network baremetal --subnet-range 10.78.0.0/24 \
   --gateway 10.78.0.1 --allocation-pool start=10.78.0.100,end=10.78.0.199
@@ -72,7 +80,7 @@ openstack baremetal node manage bm01 --wait
 openstack baremetal node provide bm01 --wait
 ```
 
-Nova sees the node after a minute or two. Then ask for it with a flavor that only matches bare metal:
+Once Nova sees the node, ask for it with a flavor that only matches bare metal:
 
 ```bash
 openstack flavor create lab.metal --vcpus 2 --ram 4096 --disk 19 \
@@ -90,14 +98,14 @@ Watch the install with `virsh -c qemu:///system console bm01`. To prove which sy
 ssh -J lab@10.77.0.11 debian@ADDRESS 'cat /etc/os-release; hostname'
 ```
 
-**Done when** the node is `active`, SSH works, and after `openstack server delete metal-1` the node returns to `available`.
+## Verification
 
-**Where to look when it fails:** DHCP and PXE with `sudo tcpdump -ni prov0 port 67 or port 69` on `cloud01`, then `/var/log/kolla/ironic/` in the Docker volume `kolla_logs`.
+Confirm that the node is `active`, SSH works, and after `openstack server delete metal-1` the node returns to `available`.
+
+## Troubleshooting
+
+Check DHCP and PXE with `sudo tcpdump -ni prov0 port 67 or port 69` on `cloud01`, then `/var/log/kolla/ironic/` in the Docker volume `kolla_logs`.
 
 **Undo:** delete the server, then `openstack baremetal node delete bm01` and `sudo host/lab.sh delete bm01`.
 
-## Result
-
-- Date and commit:
-- What I saw:
-- What I learned, and what a real server would add:
+**Observed result** — pending.

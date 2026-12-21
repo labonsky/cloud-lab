@@ -1,11 +1,9 @@
 ---
-# Milestone 2. Copy to /etc/kolla/globals.d/ on cloud01.
+# Project 1. Copy to /etc/kolla/globals.d/ on cloud01.
 kolla_base_distro: "debian"
 openstack_release: "2026.1"
 nova_compute_virt_type: "kvm"
 network_interface: "mgmt0"
 neutron_external_interface: "prov0"
 kolla_internal_vip_address: "10.77.0.20"
-# Lets cloud01 push to the plain-HTTP registry on k8s01. Lab network only.
-docker_custom_config:
-  insecure-registries: ["10.77.0.12:5000"]
+enable_horizon: "yes"

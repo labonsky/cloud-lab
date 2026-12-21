@@ -8,7 +8,7 @@ DIR=/var/lib/libvirt/images/cloud-lab
 IMAGE_URL=https://cloud.debian.org/images/cloud/trixie/latest
 IMAGE=debian-13-generic-amd64.qcow2
 MARK="managed-by: cloud-lab"   # Written into each VM's description. See require_ours.
-TOOLS="virsh virt-install qemu-img cloud-localds nft curl"
+TOOLS="virsh virt-install qemu-img cloud-localds curl"
 export LIBVIRT_DEFAULT_URI=qemu:///system
 
 usage() {
@@ -18,7 +18,6 @@ Usage: sudo host/lab.sh COMMAND
   create VM         Create cloud01, k8s01 or bm01
   delete VM         Delete that VM and its disk
   rebuild VM        Delete, then create
-  offline | online  Block or restore internet access for the lab VMs
 USAGE
 }
 die() { echo "error: $*" >&2; exit 1; }
@@ -141,12 +140,17 @@ bm01_xml() {
     --network "network=lab-provider,model=virtio,mac=$(mac bm01 0)"
 }
 
-exists() { virsh dominfo "$1" >/dev/null 2>&1; }
+# Stops if libvirt does not answer, so "cannot tell" is never treated as "does not exist".
+exists() {
+  local names
+  names=$(virsh list --all --name) || die "cannot reach libvirt. Nothing was changed."
+  grep -Fxq -- "$1" <<< "$names"
+}
 
 # Stops unless the VM carries our mark and all its disks are ours. A matching name is not enough.
 require_ours() {
   local name=$1 disk disks
-  if ! exists "$name"; then return; fi
+  if ! exists "$name"; then return; fi   # Only leftover files in our own folder, if anything.
   if [ "$(virsh desc "$name" --config)" != "$MARK" ]; then
     die "$name was not created by this script. Nothing was changed."
   fi
@@ -173,7 +177,9 @@ create() {
   local name=$1 key tmp nics
   spec "$name"
   if exists "$name"; then die "$name already exists"; fi
-  if [ -e "$DIR/$name.qcow2" ]; then die "$DIR/$name.qcow2 already exists"; fi
+  if [ -e "$DIR/$name.qcow2" ]; then
+    die "$DIR/$name.qcow2 is left over from an earlier VM. Remove it with: sudo host/lab.sh delete $name"
+  fi
 
   if [ "$name" = bm01 ]; then
     networks
@@ -215,21 +221,6 @@ delete() {
   rm -f "${DIR:?}/${name:?}.qcow2" "${DIR:?}/${name:?}-seed.iso"
 }
 
-# Drops only traffic routed out of the lab network. VM-to-VM traffic and the host are unaffected.
-offline() {
-  if nft list table inet cloud_lab_offline >/dev/null 2>&1; then die "already offline"; fi
-  nft -f - <<'NFT'
-table inet cloud_lab_offline {
-  chain forward {
-    type filter hook forward priority -10; policy accept;
-    iifname "virbr-lab" oifname != "virbr-lab" drop
-  }
-}
-NFT
-  echo "Lab VMs are offline. Undo with: sudo host/lab.sh online"
-}
-online() { nft delete table inet cloud_lab_offline; echo "Lab VMs are online."; }
-
 main() {
   local cmd=${1:-}
   case "$cmd" in
@@ -237,7 +228,6 @@ main() {
     create) need_root; spec "${2:-}"; preflight "$2"; create "$2" ;;
     delete) need_root; spec "${2:-}"; delete "$2" ;;
     rebuild) need_root; spec "${2:-}"; require_ours "$2"; preflight "$2"; delete "$2"; create "$2" ;;
-    offline | online) need_root; "$cmd" ;;
     *) usage; exit 2 ;;
   esac
 }

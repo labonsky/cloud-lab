@@ -1,5 +1,0 @@
----
-# Milestone 4. Points the catalogue, Nova and Ironic at Glance on k8s01.
-# To go back to Kolla's Glance, delete this file and run the same reconfigure command.
-glance_internal_fqdn: "10.77.0.12"
-glance_external_fqdn: "10.77.0.12"

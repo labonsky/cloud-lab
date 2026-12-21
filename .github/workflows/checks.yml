@@ -17,11 +17,7 @@ jobs:
       - name: Unit tests
         run: python3 -m unittest -v
       - name: Shell scripts
-        run: shellcheck host/*.sh k8s/*.sh
-      - name: Ansible playbook
-        run: pipx run --spec ansible-core ansible-playbook --syntax-check -i 10.77.0.12, k8s/setup.yml
-      - name: Kubernetes manifests
-        run: kubectl kustomize k8s > /dev/null
+        run: shellcheck host/*.sh
       - uses: hashicorp/setup-terraform@v3
       - name: Terraform
         working-directory: tenant
