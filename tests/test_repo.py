@@ -49,7 +49,8 @@ class HostScriptTests(ScriptCase):
             self.tool(name)
         self.key = self.root / "key.pub"
         self.key.write_text("ssh-ed25519 AAAA me@host\n")
-        (self.images / "debian-13-generic-amd64.qcow2").touch()
+        self.base = self.images / "debian-13-generic-amd64.qcow2"
+        self.base.write_bytes(b"image")
 
     def virsh(self, description=MARK, disk=None):
         disk = disk or f"{self.images}/cloud01.qcow2"
@@ -137,6 +138,42 @@ esac""")
         for line in installs:
             self.assertIn(f"--metadata description={MARK}", line)
 
+    def test_cached_image_and_checksum(self):
+        self.tool("virsh")
+        self.base.write_bytes(b"")
+        self.tool("curl", """if [ "$1" = -fL ]; then
+  printf image > "$3"
+else
+  printf image | sha512sum | sed 's/  -$/ *debian-13-generic-amd64.qcow2/'
+fi""")
+        result = self.lab("create", "cloud01")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.base.read_bytes(), b"image")
+
+    def test_unreadable_cache_stops_rebuild(self):
+        self.virsh()
+        (self.images / "cloud01.qcow2").touch()
+        self.tool("qemu-img", "exit 1")
+        self.assert_untouched(self.lab("rebuild", "cloud01"))
+
+    def test_bad_image_does_not_replace_running_vm(self):
+        self.virsh()
+        self.base.unlink()
+        (self.images / "cloud01.qcow2").touch()
+        self.tool("curl", 'if [ "$1" = -fL ]; then echo bad > "$3"; fi')
+        self.assert_untouched(self.lab("rebuild", "cloud01"))
+        self.assertFalse(self.base.exists())
+
+    def test_seed_cleanup_after_failure(self):
+        self.tool("virsh")
+        self.tool("cloud-localds", "exit 1")
+        self.key.write_text('ssh-ed25519 AAAA name "with quotes"')
+        self.assertEqual(self.sourced("ssh_key", LAB_SSH_KEY=str(self.key)).stdout.strip(), "ssh-ed25519 AAAA")
+        tmp = self.root / "tmp"
+        tmp.mkdir()
+        self.assertNotEqual(self.lab("create", "cloud01", TMPDIR=str(tmp)).returncode, 0)
+        self.assertEqual(list(tmp.iterdir()), [])
+
     def test_cloud_init_values(self):
         key = "ssh-ed25519 AAAA/b+c me&you@host"
         text = self.sourced('user_data cloud01 "$1"', key).stdout
@@ -144,6 +181,46 @@ esac""")
         self.assertNotIn("@NAME@", text)
         self.assertIn("prov0", self.sourced("network_config cloud01 10.77.0.11").stdout)
         self.assertNotIn("prov0", self.sourced("network_config k8s01 10.77.0.12").stdout)
+
+
+class OpenStackTests(ScriptCase):
+    def setUp(self):
+        super().setUp()
+        (self.root / "host").mkdir()
+        script = (ROOT / "host/openstack.sh").read_text()
+        (self.root / "host/openstack.sh").write_text(script.replace("EUID == 0", "0"))
+        self.tool("ssh", """
+if [ "$2" = "bash -se" ]; then
+  bash -n || exit 1
+  exit "${DEPLOY_RC:-0}"
+fi
+echo 'clouds: {}'
+""")
+        self.tool("scp")
+        self.tool("python3", "mkdir -p .venv/bin && touch .venv/bin/activate")
+        self.tool("pip")
+        self.tool("sudo", "echo image")
+        self.tool("openstack", """
+case "$2" in
+  list) [ "$1" != "${FAIL_LIST:-}" ] || exit 1
+        if [ -f "$1" ]; then cat "$1"; fi ;;
+  create) echo "$3" > "$1" ;;
+  show) echo active ;;
+esac
+""")
+
+    def test_retry_finishes_partial_setup_once(self):
+        self.assertNotEqual(self.run_bash("host/openstack.sh", FAIL_LIST="network").returncode, 0)
+        self.assertFalse((self.root / "network").exists())
+        self.assertFalse(list((self.root / "private").glob("debian.*")))
+        result = self.run_bash("host/openstack.sh")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        for kind in ("image", "flavor", "network", "subnet"):
+            self.assertEqual(self.log.read_text().count(f"openstack {kind} create "), 1)
+
+    def test_failed_deploy_stops_before_cli(self):
+        self.assertNotEqual(self.run_bash("host/openstack.sh", DEPLOY_RC="1").returncode, 0)
+        self.assertNotIn("openstack ", self.log.read_text())
 
 
 class RepoTests(unittest.TestCase):

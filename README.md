@@ -2,7 +2,7 @@
 
 **[Start here — boot a Debian VM in Horizon](docs/01-openstack.md)**
 
-One Debian 13 host runs one KVM guest, `cloud01`. Kolla-Ansible installs OpenStack inside it. Nova runs the tenant VM using nested KVM. Glance stays with Kolla.
+Start with one KVM guest, `cloud01`, on a Debian 13 host. Kolla-Ansible installs OpenStack inside it. Nova runs the tenant VM using nested KVM. Glance stays with Kolla.
 
 | Project | Proof it worked | Status |
 | --- | --- | --- |
@@ -12,7 +12,7 @@ One Debian 13 host runs one KVM guest, `cloud01`. Kolla-Ansible installs OpenSta
 | [4. Kubernetes](docs/04-kubernetes.md) | A Python API rolls forward and back on an independent k3s VM | Not started |
 | [5. Platform exercises](docs/05-platform.md) | Reproduce one failure and show recovery | Optional |
 
-Only create the machines you need. The host manages two local libvirt networks. Management uses NAT and the provider network is isolated. No switch or router changes are required.
+Create `bm01` only for project 3 and `k8s01` only for projects 4 and 5. The host manages two local libvirt networks. Management uses NAT and the provider network is isolated. No switch or router changes are required.
 
 | Guest | Purpose | Management address | vCPU | RAM |
 | --- | --- | --- | --- | --- |

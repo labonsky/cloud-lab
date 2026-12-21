@@ -9,10 +9,11 @@ Use the working lab to reproduce one failure and show recovery. Start with the A
 On `k8s01`, watch `sudo k3s kubectl get pods -w` in a second terminal. Remove one API pod and watch the Deployment replace it.
 
 ```bash
-sudo k3s kubectl delete pod -l app=hello
-sudo k3s kubectl rollout status deployment/hello
 sudo k3s kubectl get pods -l app=hello
-curl -fsS "http://$(sudo k3s kubectl get service hello -o jsonpath='{.spec.clusterIP}')"
+sudo k3s kubectl delete pod -l app=hello
+sudo k3s kubectl wait --for=condition=Ready pod -l app=hello --timeout=120s
+sudo k3s kubectl get pods -l app=hello
+curl -fsS --retry 5 --retry-connrefused "http://$(sudo k3s kubectl get service hello -o jsonpath='{.spec.clusterIP}')"
 ```
 
 ## Troubleshooting
@@ -22,6 +23,8 @@ If the replacement stays pending, inspect `sudo k3s kubectl describe pods -l app
 ## Verification
 
 Record the old and new pod names and the API response. Explain why the service address stayed the same.
+
+Clean up with `sudo k3s kubectl delete service/hello deployment/hello`.
 
 **Observed result** — pending.
 

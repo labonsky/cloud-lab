@@ -13,7 +13,7 @@ export LIBVIRT_DEFAULT_URI=qemu:///system
 
 usage() {
   cat <<'USAGE'
-Usage: sudo host/lab.sh COMMAND
+Usage: host/lab.sh check | sudo host/lab.sh COMMAND VM
   check             Read-only host checks
   create VM         Create cloud01, k8s01 or bm01
   delete VM         Delete that VM and its disk
@@ -55,7 +55,7 @@ is_nested() { # Only one of the two files exists on a given machine.
   done
   return 1
 }
-has_memory() { [ "$(awk '/MemAvailable/ {print int($2 / 1048576)}' /proc/meminfo)" -ge 90 ]; }
+has_memory() { awk '/MemAvailable/ {exit ($2 < 64 * 1048576)}' /proc/meminfo; }
 has_tool() { PATH=$PATH:/usr/sbin:/sbin command -v "$1"; }
 subnets_free() { ! ip -4 route show | grep -v 'dev virbr-lab' | grep -qE '^10\.7[78]\.0\.'; }
 
@@ -64,8 +64,9 @@ check() {
   report "Debian 13" is_debian_13
   report "/dev/kvm exists" test -c /dev/kvm
   report "nested virtualization enabled" is_nested
-  report "90 GiB of memory available" has_memory
+  report "64 GiB available for cloud01" has_memory
   for tool in $TOOLS; do report "$tool installed" has_tool "$tool"; done
+  report "system libvirt reachable" virsh list --all
   report "SSH public key found" ssh_key
   report "10.77.0.0/24 and 10.78.0.0/24 not used elsewhere" subnets_free
   return "$bad"
@@ -84,9 +85,12 @@ networks() {
 base_image() {
   local want got
   install -d -m 0711 "$DIR"
-  if [ -f "$DIR/$IMAGE" ]; then return; fi
+  if [ -s "$DIR/$IMAGE" ]; then
+    qemu-img info -f qcow2 "$DIR/$IMAGE" >/dev/null || die "Cannot open cached image $DIR/$IMAGE"
+    return
+  fi
   curl -fL --output "$DIR/$IMAGE.part" "$IMAGE_URL/$IMAGE"
-  want=$(curl -fsSL "$IMAGE_URL/SHA512SUMS" | awk -v f="$IMAGE" '$2 == f {print $1}')
+  want=$(curl -fsSL "$IMAGE_URL/SHA512SUMS" | awk -v f="$IMAGE" '{sub(/^\*/, "", $2); sub(/^\.\//, "", $2)} $2 == f {print $1}')
   got=$(sha512sum "$DIR/$IMAGE.part" | cut -d' ' -f1)
   if [ -z "$want" ] || [ "$want" != "$got" ]; then die "image checksum does not match"; fi
   mv "$DIR/$IMAGE.part" "$DIR/$IMAGE"
@@ -97,7 +101,8 @@ ssh_key() {
   home=$(getent passwd "${SUDO_USER:-$(id -un)}" | cut -d: -f6)
   file=${LAB_SSH_KEY:-$home/.ssh/id_ed25519.pub}
   [ -s "$file" ] || die "no public key at $file. Create one with ssh-keygen -t ed25519, or set LAB_SSH_KEY"
-  head -n1 "$file"
+  # Ignore the optional comment, which can contain YAML quoting characters.
+  awk 'NR == 1 {if (NF < 2) exit 1; print $1, $2}' "$file" || die "Invalid public key in $file"
 }
 
 user_data() { # NAME KEY
@@ -115,7 +120,7 @@ ethernets:
     match: {macaddress: "$(mac "$1" 0)"}
     set-name: mgmt0
     addresses: [$2/24]
-    routes: [{to: default, via: 10.77.0.1}]
+    routes: [{to: 0.0.0.0/0, via: 10.77.0.1}]
     nameservers: {addresses: [10.77.0.1]}
 NET
   if [ "$1" = cloud01 ]; then
@@ -132,7 +137,6 @@ NET
 }
 
 bm01_xml() {
-  spec bm01
   virt-install --name bm01 --vcpus "$vcpus" --memory "$memory" --cpu host-passthrough \
     --osinfo linux2022 --graphics none --metadata "description=$MARK" --print-xml 1 \
     --boot "firmware=efi,firmware.feature0.name=secure-boot,firmware.feature0.enabled=no,boot0.dev=network,boot1.dev=hd" \
@@ -150,7 +154,6 @@ exists() {
 # Stops unless the VM carries our mark and all its disks are ours. A matching name is not enough.
 require_ours() {
   local name=$1 disk disks
-  if ! exists "$name"; then return; fi   # Only leftover files in our own folder, if anything.
   if [ "$(virsh desc "$name" --config)" != "$MARK" ]; then
     die "$name was not created by this script. Nothing was changed."
   fi
@@ -163,7 +166,7 @@ require_ours() {
   done <<< "$disks"
 }
 
-# Everything that could make create fail, checked before rebuild deletes anything.
+# Check prerequisites before replacing an existing guest.
 preflight() {
   local tool
   for tool in $TOOLS; do has_tool "$tool" >/dev/null || die "$tool is not installed"; done
@@ -173,9 +176,8 @@ preflight() {
   fi
 }
 
-create() {
+create() (
   local name=$1 key tmp nics
-  spec "$name"
   if exists "$name"; then die "$name already exists"; fi
   if [ -e "$DIR/$name.qcow2" ]; then
     die "$DIR/$name.qcow2 is left over from an earlier VM. Remove it with: sudo host/lab.sh delete $name"
@@ -194,6 +196,7 @@ create() {
   networks
   qemu-img create -q -f qcow2 -F qcow2 -b "$DIR/$IMAGE" "$DIR/$name.qcow2" "$disk"
   tmp=$(mktemp -d)
+  trap 'rm -rf "$tmp"' EXIT
   user_data "$name" "$key" > "$tmp/user-data"
   network_config "$name" "$address" > "$tmp/network-config"
   printf 'instance-id: %s-%s\nlocal-hostname: %s\n' "$name" "$(date +%s)" "$name" > "$tmp/meta-data"
@@ -208,13 +211,12 @@ create() {
     "${nics[@]}"
   echo "When it has booted: ssh lab@$address"
   echo "After a rebuild, clear the old host key first: ssh-keygen -R $address"
-}
+)
 
 delete() {
   local name=$1
-  spec "$name"
-  require_ours "$name"
   if exists "$name"; then
+    require_ours "$name"
     virsh destroy "$name" >/dev/null 2>&1 || true
     virsh undefine "$name" --nvram
   fi
@@ -222,12 +224,17 @@ delete() {
 }
 
 main() {
-  local cmd=${1:-}
+  local cmd=${1:-} name=${2:-}
   case "$cmd" in
     check) check ;;
-    create) need_root; spec "${2:-}"; preflight "$2"; create "$2" ;;
-    delete) need_root; spec "${2:-}"; delete "$2" ;;
-    rebuild) need_root; spec "${2:-}"; require_ours "$2"; preflight "$2"; delete "$2"; create "$2" ;;
+    delete) need_root; spec "$name"; delete "$name" ;;
+    create|rebuild)
+      need_root
+      spec "$name"
+      preflight "$name"
+      if [ "$cmd" = rebuild ]; then delete "$name"; fi
+      create "$name"
+      ;;
     *) usage; exit 2 ;;
   esac
 }

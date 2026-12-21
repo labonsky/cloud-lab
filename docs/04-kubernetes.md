@@ -49,13 +49,13 @@ YAML
 sudo k3s kubectl rollout status deployment/hello
 sudo k3s kubectl expose deployment hello --port=80 --target-port=8000
 url=http://$(sudo k3s kubectl get service hello -o jsonpath='{.spec.clusterIP}')
-curl -fsS "$url"
+curl -fsS --retry 5 --retry-connrefused "$url"
 sudo k3s kubectl set env deployment/hello VERSION=v2
 sudo k3s kubectl rollout status deployment/hello
-curl -fsS "$url"
+curl -fsS --retry 5 --retry-connrefused "$url"
 sudo k3s kubectl rollout undo deployment/hello
 sudo k3s kubectl rollout status deployment/hello
-curl -fsS "$url"
+curl -fsS --retry 5 --retry-connrefused "$url"
 ```
 
 ## Troubleshooting
@@ -64,6 +64,6 @@ Use `sudo k3s kubectl describe pods` for image and readiness errors. Check `sudo
 
 ## Verification
 
-Record the three responses. Expect `v1`, `v2`, then `v1`. For storage practice, mount a PVC and check whether a file survives pod replacement. Clean up the API with `sudo k3s kubectl delete service/hello deployment/hello`.
+Record the three responses. Expect `v1`, `v2`, then `v1`. For storage practice, mount a PVC and check whether a file survives pod replacement. Keep the API running for [project 5](05-platform.md), or remove it with `sudo k3s kubectl delete service/hello deployment/hello`.
 
 **Observed result** — pending.
