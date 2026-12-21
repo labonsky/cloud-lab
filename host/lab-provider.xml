@@ -1,0 +1,5 @@
+<!-- Isolated: no forward element and no host address. Bare-metal nodes boot here. -->
+<network>
+  <name>lab-provider</name>
+  <bridge name="virbr-prov" stp="off"/>
+</network>

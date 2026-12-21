@@ -1,8 +1,0 @@
----
-# Merge into /etc/kolla/globals.yml inside cloud01 only.
-kolla_base_distro: "debian"
-openstack_release: "2026.1"
-nova_compute_virt_type: "kvm"
-network_interface: "ens3"
-neutron_external_interface: "ens4"
-kolla_internal_vip_address: "10.77.0.20"

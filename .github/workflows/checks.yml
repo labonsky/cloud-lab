@@ -1,4 +1,4 @@
-name: Lab checks
+name: Checks
 on:
   pull_request:
   push:
@@ -8,38 +8,22 @@ permissions:
   contents: read
 
 jobs:
-  validate:
+  offline:
     runs-on: ubuntu-latest
-    container: python:3.14-slim-trixie
     steps:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-      - run: python3 -m unittest -q
-      - run: python3 publish.py --check
-
-  bookstack:
-    needs: validate
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && vars.BOOKSTACK_PUBLISH == '1'
-    runs-on: ubuntu-latest
-    container: python:3.14-slim-trixie
-    environment: bookstack
-    concurrency:
-      group: bookstack
-      cancel-in-progress: false
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          ref: main
-          persist-credentials: false
-      - name: Publish reviewed pages
-        env:
-          BOOKSTACK_URL: ${{ secrets.BOOKSTACK_URL }}
-          BOOKSTACK_BOOK_ID: ${{ secrets.BOOKSTACK_BOOK_ID }}
-          BOOKSTACK_TOKEN_ID: ${{ secrets.BOOKSTACK_TOKEN_ID }}
-          BOOKSTACK_TOKEN_SECRET: ${{ secrets.BOOKSTACK_TOKEN_SECRET }}
+      - name: Unit tests
+        run: python3 -m unittest -v
+      - name: Shell scripts
+        run: shellcheck host/lab.sh k8s/render.sh
+      - name: Kubernetes manifests
+        run: kubectl kustomize k8s > /dev/null
+      - uses: hashicorp/setup-terraform@v3
+      - name: Terraform
+        working-directory: tenant
         run: |
-          python3 -m unittest -q
-          python3 publish.py --check
-          python3 publish.py --apply
-          python3 publish.py
+          terraform fmt -check
+          terraform init -backend=false
+          terraform validate

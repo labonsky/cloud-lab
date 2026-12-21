@@ -13,7 +13,7 @@ kubeconfig*
 passwords.yml
 globals.yml
 *.key
-.venv/
+.venv*/
 *.log
 *.tfplan.*
 *.tfbackend

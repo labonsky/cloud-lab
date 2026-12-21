@@ -1,0 +1,5 @@
+# Copy to /etc/rancher/k3s/registries.yaml on k8s01, then restart k3s.
+mirrors:
+  "10.77.0.12:5000":
+    endpoint:
+      - "http://10.77.0.12:5000"

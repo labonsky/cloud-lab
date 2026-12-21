@@ -1,0 +1,68 @@
+# render.sh supplies the image digest and the glance-config Secret.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: glance
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: glance-images
+  namespace: glance
+spec:
+  accessModes: [ReadWriteOnce]
+  resources:
+    requests:
+      storage: 40Gi
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: glance-api
+  namespace: glance
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app: glance-api
+  template:
+    metadata:
+      labels:
+        app: glance-api
+    spec:
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      containers:
+        - name: api
+          image: glance-api
+          env:
+            - name: KOLLA_CONFIG_STRATEGY
+              value: COPY_ALWAYS
+          ports:
+            - name: api
+              containerPort: 9292
+              hostPort: 9292
+          readinessProbe:
+            httpGet:
+              path: /healthcheck
+              port: api
+            periodSeconds: 5
+          volumeMounts:
+            - name: config
+              mountPath: /var/lib/kolla/config_files
+              readOnly: true
+            - name: images
+              mountPath: /var/lib/glance
+            - name: logs
+              mountPath: /var/log/kolla
+      volumes:
+        - name: config
+          secret:
+            secretName: glance-config
+        - name: images
+          persistentVolumeClaim:
+            claimName: glance-images
+        - name: logs
+          emptyDir: {}
