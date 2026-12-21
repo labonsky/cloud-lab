@@ -1,0 +1,11 @@
+#cloud-config
+hostname: "@NAME@"
+users:
+  - name: lab
+    shell: /bin/bash
+    sudo: ALL=(ALL) NOPASSWD:ALL
+    lock_passwd: true
+    ssh_authorized_keys:
+      - "@SSH_KEY@"
+package_update: true
+packages: [ca-certificates, curl, git, python3-venv, qemu-guest-agent]

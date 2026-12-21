@@ -49,7 +49,7 @@ resource "openstack_compute_instance_v2" "lab" {
   user_data = <<-CONFIG
     #cloud-config
     runcmd:
-      - [sh, -c, '. /etc/os-release && test "$ID-$VERSION_ID" = debian-13 && echo OPCP_DEBIAN_READY > /dev/console']
+      - [sh, -c, '. /etc/os-release && test "$ID-$VERSION_ID" = debian-13 && printf "\nLAB_DEBIAN_READY\n" > /dev/console']
   CONFIG
   network {
     port = openstack_networking_port_v2.lab.id

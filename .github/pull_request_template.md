@@ -1,10 +1,5 @@
-## Change and milestone
+**What and why**
 
-## Acceptance test and observed result
+**Tested on the lab, or offline checks only?**
 
-## Rollback and remaining risks
-
-- [ ] Offline tests and documentation checks passed.
-- [ ] Live checks are labelled verified, unverified or simulated.
-- [ ] Documentation matches the change and contains no private operational data.
-- [ ] If live results changed, update the milestone record and STATE.md together.
+**How to undo it**

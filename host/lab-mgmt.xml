@@ -1,0 +1,6 @@
+<network>
+  <name>lab-mgmt</name>
+  <forward mode="nat"/>
+  <bridge name="virbr-lab" stp="on"/>
+  <ip address="10.77.0.1" netmask="255.255.255.0"/>
+</network>
