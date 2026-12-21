@@ -208,7 +208,10 @@ fi""")
 
     def mock_deploy(self):
         script = (ROOT / "host/openstack.sh").read_text()
-        (self.root / "host/openstack.sh").write_text(script.replace("EUID == 0", "0"))
+        for old, new in [("EUID == 0", "0"), ("/var/lib/libvirt/images/cloud-lab", str(self.images))]:
+            self.assertEqual(script.count(old), 1)
+            script = script.replace(old, new)
+        (self.root / "host/openstack.sh").write_text(script)
         self.tool("ssh", """
 if [ "$2" = "bash -se" ]; then
   bash -n || exit 1
@@ -225,7 +228,7 @@ case "$2" in
   list) [ "$1" != "${FAIL_LIST:-}" ] || exit 1
         if [ -f "$1" ]; then cat "$1"; fi ;;
   create) echo "$3" > "$1" ;;
-  show) echo active ;;
+  show) echo "${IMAGE_STATUS:-active}" ;;
 esac
 """)
 
@@ -238,6 +241,34 @@ esac
         self.assertEqual(result.returncode, 0, result.stderr)
         for kind in ("image", "flavor", "network", "subnet"):
             self.assertEqual(self.log.read_text().count(f"openstack {kind} create "), 1)
+
+    def test_image_upload_without_sudo_when_readable(self):
+        self.mock_deploy()
+        self.assertEqual(self.bash("host/openstack.sh").returncode, 0)
+        self.assertNotIn("\nsudo ", self.log.read_text())
+        self.assertIn(f"--file {self.base}", self.log.read_text())
+
+    def test_incomplete_image_explains_the_fix(self):
+        self.mock_deploy()
+        result = self.bash("host/openstack.sh", IMAGE_STATUS="queued")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("openstack image delete debian-13", result.stderr)
+
+    def test_first_boot_warnings_do_not_stop_setup(self):
+        script = (ROOT / "host/openstack.sh").read_text()
+        guest = script.split("<<'GUEST'\n")[1].split("\nGUEST")[0]
+        self.assertEqual(guest.count("[ ! -c /dev/kvm ]"), 1)
+        guest = guest.replace("[ ! -c /dev/kvm ]", "false")
+        self.tool("hostname", "echo cloud01")
+        self.tool("ip")
+        self.tool("sudo", "exit 9")   # Stop at the first install step.
+        for code, continues, message in ((0, True, ""), (2, True, "warnings"), (1, False, "First boot failed")):
+            with self.subTest(code=code):
+                self.log.write_text("")
+                self.tool("cloud-init", f"exit {code}")
+                result = self.bash("-ec", guest, HOME=str(self.root))
+                self.assertEqual("sudo apt-get" in self.log.read_text(), continues)
+                self.assertIn(message, result.stderr)
 
     def test_failed_deploy_stops_before_cli(self):
         self.mock_deploy()

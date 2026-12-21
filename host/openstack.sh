@@ -10,7 +10,15 @@ if (( EUID == 0 )); then echo "Run without sudo." >&2; exit 1; fi
 scp -o ConnectionAttempts=60 kolla/globals.d/10-base.yml "$guest:"
 ssh "$guest" 'bash -se' <<'GUEST'
 cd "$HOME"
-cloud-init status --wait
+# Code 2 means first boot finished with warnings. Continue, because later steps check what they need.
+code=0
+cloud-init status --wait || code=$?
+if [ "$code" -eq 2 ]; then
+  echo "cloud-init reported warnings. Continuing. Details: cloud-init status --long" >&2
+elif [ "$code" -ne 0 ]; then
+  echo "First boot failed. Run 'cloud-init status --long' on cloud01, then rebuild it." >&2
+  exit 1
+fi
 if [ "$(hostname -s)" != cloud01 ] || [ ! -c /dev/kvm ]; then
   echo "Expected cloud01 with /dev/kvm. Check nested virtualization on the host." >&2
   exit 1
@@ -18,7 +26,7 @@ fi
 ip -br addr show mgmt0
 ip link show prov0
 sudo apt-get update
-sudo DEBIAN_FRONTEND=noninteractive apt-get install -y python3-dev libffi-dev gcc libssl-dev libdbus-glib-1-dev </dev/null
+sudo DEBIAN_FRONTEND=noninteractive apt-get install -y git python3-venv python3-dev libffi-dev gcc libssl-dev libdbus-glib-1-dev </dev/null
 python3 -m venv ~/kolla
 source ~/kolla/bin/activate
 if ! command -v kolla-ansible >/dev/null; then
@@ -63,14 +71,21 @@ missing() {
 }
 
 if missing image debian-13; then
-  # libvirt storage can be root-only. Upload a temporary copy as the normal user.
-  copy=$(mktemp private/debian.XXXXXX)
-  trap 'rm -f "$copy"' EXIT
-  sudo install -m 600 -o "$(id -un)" "$image" "$copy"
-  openstack image create debian-13 --public --disk-format qcow2 --container-format bare --file "$copy"
+  # Only copy the image if this user cannot read it, because sudo may stop to ask for a password.
+  if [ ! -r "$image" ]; then
+    copy=$(mktemp private/debian.XXXXXX)
+    trap 'rm -f "$copy"' EXIT
+    sudo install -m 600 -o "$(id -un)" "$image" "$copy"
+    image=$copy
+  fi
+  openstack image create debian-13 --public --disk-format qcow2 --container-format bare --file "$image"
 fi
 if [ "$(openstack image show debian-13 -f value -c status)" != active ]; then
-  echo "Check 'openstack image show debian-13' before retrying. The image is not active." >&2
+  cat >&2 <<'HELP'
+The debian-13 image is incomplete, probably from an interrupted upload. Delete it, then rerun this script:
+  source .venv/bin/activate
+  OS_CLIENT_CONFIG_FILE=private/clouds.yaml OS_CLOUD=kolla-admin openstack image delete debian-13
+HELP
   exit 1
 fi
 if missing flavor lab.small; then openstack flavor create lab.small --vcpus 1 --ram 2048 --disk 10; fi
