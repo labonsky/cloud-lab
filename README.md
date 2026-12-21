@@ -1,67 +1,23 @@
 # cloud-lab
 
-A small OpenStack cloud on one Debian 13 machine. It is built to practise running the platform: provisioning bare metal, releasing a service, breaking it, recovering it, and doing all of that without internet.
+**[Start here — boot a Debian VM in Horizon](docs/01-openstack.md)**
 
-```mermaid
-flowchart LR
-    subgraph host["Physical host · Debian 13 · KVM"]
-        subgraph cloud01["cloud01 · OpenStack (Kolla)"]
-            nova["Nova"]
-            ironic["Ironic"]
-        end
-        subgraph k8s01["k8s01 · Kubernetes (k3s)"]
-            glance["Glance"]
-            registry["Registry"]
-            flux["Flux and deploy repo"]
-        end
-        bm01["bm01 · virtual bare-metal node"]
-    end
-    flux -->|image digest from Git| glance
-    registry -->|image| glance
-    glance -->|guest images| nova
-    glance -->|guest images| ironic
-    nova --> vm["Tenant VM"]
-    ironic -->|Redfish and PXE| bm01
-```
+One Debian 13 host runs one KVM guest, `cloud01`. Kolla-Ansible installs OpenStack inside it. Nova runs the tenant VM using nested KVM. Glance stays with Kolla.
 
-## Status
+| Project | Proof it worked | Status |
+| --- | --- | --- |
+| [1. OpenStack](docs/01-openstack.md) | The Horizon console log shows a Debian boot | Not started |
+| [2. Operations](docs/02-operations.md) | Terraform creates a second VM and scheduling recovers after maintenance | Not started |
+| [3. Bare metal](docs/03-ironic.md) | Ironic provisions and releases a virtual server | Not started |
+| [4. Kubernetes](docs/04-kubernetes.md) | A Python API rolls forward and back on an independent k3s VM | Not started |
+| [5. Platform exercises](docs/05-platform.md) | Reproduce one failure and show recovery | Optional |
 
-**Next step: milestone 1, run `host/lab.sh check` on the physical host.**
+Only create the machines you need. The host manages two local libvirt networks. Management uses NAT and the provider network is isolated. No switch or router changes are required.
 
-| # | Milestone | Done when | Status |
-| --- | --- | --- | --- |
-| 1 | [Host](docs/1-host.md) | `cloud01` can be deleted and rebuilt with one command | Not started |
-| 2 | [OpenStack](docs/2-openstack.md) | Terraform boots a VM, the boot check passes and scheduling recovers from maintenance | Not started |
-| 3 | [Bare metal](docs/3-bare-metal.md) | Ironic takes `bm01` from enrolled to active | Not started |
-| 4 | [Glance on Kubernetes](docs/4-glance.md) | Nova boots from it, a release is rolled back through Git, and going back to Kolla keeps every image | Not started |
-| 5 | [Operations](docs/5-operations.md) | A restore, an incident, a patch, an update and an offline release are written up | Not started |
-
-Nothing here has run on real hardware yet. Only the offline checks below have passed. Change a status only after seeing the result on the lab, and fill in the Result section of that page.
-
-## Machines
-
-| Name | Address | vCPU | Memory | Disk |
+| Guest | Purpose | Management address | vCPU | RAM |
 | --- | --- | --- | --- | --- |
-| cloud01 | 10.77.0.11, API on 10.77.0.20 | 12 | 64 GiB | 300 GB |
-| k8s01 | 10.77.0.12 | 4 | 16 GiB | 100 GB |
-| bm01 | 10.78.0.x, given by Neutron | 2 | 4 GiB | 20 GB |
+| cloud01 | Kolla all-in-one | 10.77.0.11, VIP 10.77.0.20 | 12 | 64 GiB |
+| bm01 | Redfish and PXE practice | DHCP on the provider network | 2 | 4 GiB |
+| k8s01 | Standalone k3s | 10.77.0.12 | 4 | 16 GiB |
 
-## Layout
-
-| Path | Contents |
-| --- | --- |
-| `host/` | Script and definitions that build the VMs |
-| `kolla/` | OpenStack settings, one file per milestone |
-| `k8s/` | Glance on Kubernetes: setup playbook, release scripts and Flux |
-| `tenant/` | Terraform for a test VM |
-| `checks/` | Live checks for a booted VM and for Glance |
-| `docs/` | Steps and results for each milestone |
-| `private/` | Credentials and generated config. Ignored by Git. |
-
-Design choices are in [decisions.md](decisions.md).
-
-## Offline checks
-
-```bash
-python3 -m unittest
-```
+Record commands, issues and results on the relevant page. Keep secrets and raw output in the ignored `private/` directory. Run `python3 -m unittest` for offline checks. Live results are still pending.
