@@ -1,0 +1,16 @@
+# Copy to private/inventory.yaml. Record observations only. Never put secrets here.
+# This is a local reference for humans and agents. Ansible uses private/hosts.ini.
+physical_host:
+  hostname: null
+  operating_system: null
+  cpu: null
+  memory_gib: null
+  storage: []
+  gpus: []
+  management_interface: null
+  management_subnet: null
+  provider_bridge: null
+  kvm_available: null
+  nested_virtualization: null
+guests: {}
+protected_resources: []

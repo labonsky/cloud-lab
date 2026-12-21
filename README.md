@@ -4,7 +4,9 @@ Can a new OpenStack Glance image serve authenticated requests, boot a Debian ten
 
 This repository turns that question into six reproducible exercises. It includes a Debian 13 host baseline, a Kolla Ansible example, Terraform tenant resources, a Kubernetes staging template and Python acceptance checks.
 
-**Status** — The live milestones are unverified. The offline checks exercise the documentation publisher and test logic with simulated responses. Record live evidence on each milestone page.
+**Resume work** — Start with [STATE.md](STATE.md) for verified progress, blockers and the next action. Use [BACKLOG.md](BACKLOG.md) to choose work and [AGENTS.md](AGENTS.md) to start a fresh coding session.
+
+[Project brief](PROJECT.md) · [Architecture and ownership](ARCHITECTURE.md) · [Decision index](DECISIONS.md)
 
 ## Architecture
 
@@ -32,6 +34,14 @@ python3 publish.py --check
 ```
 
 Read the [roadmap](docs/00-roadmap.md), then begin with a read-only host inventory. Keep your machine's actual hostname in private inventory. The optional [terminal bootstrap](https://github.com/labonsky/labonsky-bootstrap) is a separate project.
+
+For host work, create a private reference once from the [blank inventory](examples/inventory.example.yaml). Keep the file local. M01 uses a separate Ansible inventory at `private/hosts.ini`.
+
+```bash
+mkdir -p private
+cp -n examples/inventory.example.yaml private/inventory.yaml
+git check-ignore private/inventory.yaml
+```
 
 | Milestone | Evidence required |
 | --- | --- |
