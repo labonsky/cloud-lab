@@ -66,7 +66,27 @@ ssh lab@10.77.0.11 "ps -eo args | grep -m1 '[a]ccel'"
 
 The UUID should match the server, and the second command should mention `kvm`.
 
-**Done when** the boot check passes, `terraform -chdir=tenant plan` shows no changes, and a destroy and second apply passes too.
+## Take the compute node out for maintenance
+
+```bash
+openstack compute service set --disable --disable-reason maintenance cloud01 nova-compute
+openstack server create blocked --flavor lab.small --image debian-13 --network debian-lab --wait
+openstack server show blocked -c status -c fault
+openstack server list
+```
+
+Expect `blocked` to fail with "No valid host" while the Terraform VM keeps running. Then recover:
+
+```bash
+openstack compute service set --enable cloud01 nova-compute
+openstack server delete blocked --wait
+terraform -chdir=tenant apply -replace=openstack_compute_instance_v2.lab
+python3 checks/boot.py "$(terraform -chdir=tenant output -raw server_id)"
+```
+
+Be able to explain how this differs from the node failing.
+
+**Done when** the boot check passes, `terraform -chdir=tenant plan` shows no changes, a destroy and second apply passes too, and scheduling works again after maintenance.
 
 **Undo:** `terraform -chdir=tenant destroy`. To start over, rebuild `cloud01`.
 

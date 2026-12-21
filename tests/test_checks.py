@@ -1,4 +1,5 @@
 from http.server import BaseHTTPRequestHandler, HTTPServer
+import hashlib
 import json
 from pathlib import Path
 import threading
@@ -38,6 +39,7 @@ class BootTests(unittest.TestCase):
 class FakeGlance(BaseHTTPRequestHandler):
     corrupt = False
     images = {}
+    listed = []
 
     def reply(self, status, body=b""):
         self.send_response(status)
@@ -60,6 +62,15 @@ class FakeGlance(BaseHTTPRequestHandler):
         self.reply(204)
 
     def do_GET(self):
+        if self.path.startswith("/v2/images?"):
+            first = "marker" not in self.path
+            body = {"images": self.listed[:1] if first else self.listed[1:]}
+            if first and len(self.listed) > 1:
+                body["next"] = "/v2/images?limit=100&marker=1"
+            return self.reply(200, json.dumps(body).encode())
+        if self.listed:
+            content = self.images.get(self.path.split("/")[3])
+            return self.reply(404) if content is None else self.reply(200, content)
         self.reply(200, b"broken" if self.corrupt else self.images["1"])
 
     def do_DELETE(self):
@@ -74,6 +85,7 @@ class GlanceTests(unittest.TestCase):
     def setUp(self):
         FakeGlance.corrupt = False
         FakeGlance.images = {}
+        FakeGlance.listed = []
         self.server = HTTPServer(("127.0.0.1", 0), FakeGlance)
         threading.Thread(target=self.server.serve_forever, daemon=True).start()
         self.addCleanup(self.server.server_close)
@@ -93,3 +105,25 @@ class GlanceTests(unittest.TestCase):
     def test_bad_token_fails(self):
         with self.assertRaisesRegex(RuntimeError, "401"):
             glance.verify(self.url, "bad", size=1000)
+
+    def add(self, name, content, stored=True):
+        FakeGlance.listed.append({"id": name, "name": name, "status": "active", "os_hash_algo": "sha512",
+                                  "os_hash_value": hashlib.sha512(content).hexdigest()})
+        if stored:
+            FakeGlance.images[name] = content
+
+    def test_all_images_readable_across_pages(self):
+        self.add("one", b"1")
+        self.add("two", b"2")
+        self.assertEqual(glance.verify_all(self.url, "good"), ["one", "two"])
+
+    def test_record_without_file_is_named(self):
+        # What a rollback looks like when only the database is shared.
+        self.add("old", b"1")
+        self.add("new", b"2", stored=False)
+        with self.assertRaisesRegex(RuntimeError, r"new \(new\).*404"):
+            glance.verify_all(self.url, "good")
+
+    def test_no_images_is_not_a_pass(self):
+        with self.assertRaisesRegex(RuntimeError, "no active images"):
+            glance.verify_all(self.url, "good")

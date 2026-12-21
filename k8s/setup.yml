@@ -1,0 +1,96 @@
+---
+# Prepares k8s01: container registry, k3s and the Git repo that Flux reads.
+# Run from the repo root: ansible-playbook -i 10.77.0.12, -u lab k8s/setup.yml
+- name: Set up k8s01
+  hosts: all
+  become: true
+  vars:
+    k3s_version: v1.37.4+k3s1
+    flux_public_key: "{{ lookup('ansible.builtin.file', '../private/flux_ed25519.pub') }}"
+  tasks:
+    - name: Stop if this is not k8s01
+      ansible.builtin.assert:
+        that:
+          - ansible_facts.hostname == 'k8s01'
+          - ansible_facts.distribution_release == 'trixie'
+
+    - name: Install packages
+      ansible.builtin.apt:
+        name: [docker-registry, git, curl]
+        update_cache: true
+        cache_valid_time: 3600
+
+    - name: Configure the registry
+      ansible.builtin.copy:
+        dest: /etc/docker/registry/config.yml
+        mode: "0644"
+        content: |
+          version: 0.1
+          storage:
+            filesystem:
+              rootdirectory: /var/lib/docker-registry
+          http:
+            addr: :5000
+      notify: Restart registry
+
+    - name: Create the k3s config directory
+      ansible.builtin.file:
+        path: /etc/rancher/k3s
+        state: directory
+        mode: "0755"
+
+    - name: Configure k3s
+      ansible.builtin.copy:
+        dest: /etc/rancher/k3s/config.yaml
+        mode: "0644"
+        content: |
+          disable: [traefik, servicelb]
+      notify: Restart k3s
+
+    - name: Allow k3s to pull from the plain-HTTP lab registry
+      ansible.builtin.copy:
+        dest: /etc/rancher/k3s/registries.yaml
+        mode: "0644"
+        content: |
+          mirrors:
+            "10.77.0.12:5000":
+              endpoint:
+                - "http://10.77.0.12:5000"
+      notify: Restart k3s
+
+    - name: Download the k3s installer
+      ansible.builtin.get_url:
+        url: https://get.k3s.io
+        dest: /usr/local/sbin/install-k3s.sh
+        mode: "0755"
+        force: false
+
+    - name: Install k3s
+      ansible.builtin.command: /usr/local/sbin/install-k3s.sh
+      args:
+        creates: /usr/local/bin/k3s
+      environment:
+        INSTALL_K3S_VERSION: "{{ k3s_version }}"
+
+    - name: Create the deploy repo
+      ansible.builtin.command: git init --bare --object-format=sha1 --initial-branch=main /home/lab/deploy.git
+      args:
+        creates: /home/lab/deploy.git/HEAD
+      become_user: lab
+
+    - name: Let Flux read the deploy repo and nothing else
+      ansible.builtin.lineinfile:
+        path: /home/lab/.ssh/authorized_keys
+        regexp: "deploy\\.git"
+        line: 'restrict,command="git-upload-pack /home/lab/deploy.git" {{ flux_public_key }}'
+
+  handlers:
+    - name: Restart registry
+      ansible.builtin.systemd_service:
+        name: docker-registry
+        state: restarted
+
+    - name: Restart k3s
+      ansible.builtin.systemd_service:
+        name: k3s
+        state: restarted

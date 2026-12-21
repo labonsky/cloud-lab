@@ -12,10 +12,12 @@ flowchart LR
         subgraph k8s01["k8s01 · Kubernetes (k3s)"]
             glance["Glance"]
             registry["Registry"]
+            flux["Flux and deploy repo"]
         end
         bm01["bm01 · virtual bare-metal node"]
     end
-    registry -->|image digest| glance
+    flux -->|image digest from Git| glance
+    registry -->|image| glance
     glance -->|guest images| nova
     glance -->|guest images| ironic
     nova --> vm["Tenant VM"]
@@ -29,10 +31,10 @@ flowchart LR
 | # | Milestone | Done when | Status |
 | --- | --- | --- | --- |
 | 1 | [Host](docs/1-host.md) | `cloud01` can be deleted and rebuilt with one command | Not started |
-| 2 | [OpenStack](docs/2-openstack.md) | Terraform boots a VM and the boot check passes | Not started |
+| 2 | [OpenStack](docs/2-openstack.md) | Terraform boots a VM, the boot check passes and scheduling recovers from maintenance | Not started |
 | 3 | [Bare metal](docs/3-bare-metal.md) | Ironic takes `bm01` from enrolled to active | Not started |
-| 4 | [Glance on Kubernetes](docs/4-glance.md) | Nova boots from it, and a release is rolled back | Not started |
-| 5 | [Operations](docs/5-operations.md) | An incident, a restore and an offline release are written up | Not started |
+| 4 | [Glance on Kubernetes](docs/4-glance.md) | Nova boots from it, a release is rolled back through Git, and going back to Kolla keeps every image | Not started |
+| 5 | [Operations](docs/5-operations.md) | A restore, an incident, a patch, an update and an offline release are written up | Not started |
 
 Nothing here has run on real hardware yet. Only the offline checks below have passed. Change a status only after seeing the result on the lab, and fill in the Result section of that page.
 
@@ -50,7 +52,7 @@ Nothing here has run on real hardware yet. Only the offline checks below have pa
 | --- | --- |
 | `host/` | Script and definitions that build the VMs |
 | `kolla/` | OpenStack settings, one file per milestone |
-| `k8s/` | Glance on Kubernetes |
+| `k8s/` | Glance on Kubernetes: setup playbook, release scripts and Flux |
 | `tenant/` | Terraform for a test VM |
 | `checks/` | Live checks for a booted VM and for Glance |
 | `docs/` | Steps and results for each milestone |

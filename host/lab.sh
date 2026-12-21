@@ -7,6 +7,8 @@ HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 DIR=/var/lib/libvirt/images/cloud-lab
 IMAGE_URL=https://cloud.debian.org/images/cloud/trixie/latest
 IMAGE=debian-13-generic-amd64.qcow2
+MARK="managed-by: cloud-lab"   # Written into each VM's description. See require_ours.
+TOOLS="virsh virt-install qemu-img cloud-localds nft curl"
 export LIBVIRT_DEFAULT_URI=qemu:///system
 
 usage() {
@@ -44,10 +46,16 @@ bad=0
 report() { # DESCRIPTION COMMAND...
   local text=$1
   shift
-  if "$@" >/dev/null 2>&1; then echo "ok    $text"; else echo "FAIL  $text"; bad=1; fi
+  if ( "$@" ) >/dev/null 2>&1; then echo "ok    $text"; else echo "FAIL  $text"; bad=1; fi
 }
 is_debian_13() { grep -q '^ID=debian' /etc/os-release && grep -q '^VERSION_ID="13"' /etc/os-release; }
-is_nested() { cat /sys/module/kvm_{amd,intel}/parameters/nested 2>/dev/null | grep -qE '^(1|Y)'; }
+is_nested() { # Only one of the two files exists on a given machine.
+  local file
+  for file in "${KVM_MODULES:-/sys/module}"/kvm_{amd,intel}/parameters/nested; do
+    if [ -r "$file" ] && grep -qxE '1|Y' "$file"; then return 0; fi
+  done
+  return 1
+}
 has_memory() { [ "$(awk '/MemAvailable/ {print int($2 / 1048576)}' /proc/meminfo)" -ge 90 ]; }
 has_tool() { PATH=$PATH:/usr/sbin:/sbin command -v "$1"; }
 subnets_free() { ! ip -4 route show | grep -v 'dev virbr-lab' | grep -qE '^10\.7[78]\.0\.'; }
@@ -58,9 +66,8 @@ check() {
   report "/dev/kvm exists" test -c /dev/kvm
   report "nested virtualization enabled" is_nested
   report "90 GiB of memory available" has_memory
-  for tool in virsh virt-install qemu-img cloud-localds nft curl; do
-    report "$tool installed" has_tool "$tool"
-  done
+  for tool in $TOOLS; do report "$tool installed" has_tool "$tool"; done
+  report "SSH public key found" ssh_key
   report "10.77.0.0/24 and 10.78.0.0/24 not used elsewhere" subnets_free
   return "$bad"
 }
@@ -88,9 +95,9 @@ base_image() {
 
 ssh_key() {
   local home file
-  home=$(getent passwd "${SUDO_USER:-root}" | cut -d: -f6)
+  home=$(getent passwd "${SUDO_USER:-$(id -un)}" | cut -d: -f6)
   file=${LAB_SSH_KEY:-$home/.ssh/id_ed25519.pub}
-  [ -f "$file" ] || die "no public key at $file (set LAB_SSH_KEY)"
+  [ -s "$file" ] || die "no public key at $file. Create one with ssh-keygen -t ed25519, or set LAB_SSH_KEY"
   head -n1 "$file"
 }
 
@@ -128,16 +135,44 @@ NET
 bm01_xml() {
   spec bm01
   virt-install --name bm01 --vcpus "$vcpus" --memory "$memory" --cpu host-passthrough \
-    --osinfo linux2022 --graphics none --print-xml 1 \
+    --osinfo linux2022 --graphics none --metadata "description=$MARK" --print-xml 1 \
     --boot "firmware=efi,firmware.feature0.name=secure-boot,firmware.feature0.enabled=no,boot0.dev=network,boot1.dev=hd" \
     --disk "path=$DIR/bm01.qcow2,format=qcow2,bus=virtio" \
     --network "network=lab-provider,model=virtio,mac=$(mac bm01 0)"
 }
 
+exists() { virsh dominfo "$1" >/dev/null 2>&1; }
+
+# Stops unless the VM carries our mark and all its disks are ours. A matching name is not enough.
+require_ours() {
+  local name=$1 disk disks
+  if ! exists "$name"; then return; fi
+  if [ "$(virsh desc "$name" --config)" != "$MARK" ]; then
+    die "$name was not created by this script. Nothing was changed."
+  fi
+  disks=$(virsh domblklist "$name" --inactive --details | awk 'NR > 2 && NF >= 4 && $4 != "-" {print $4}')
+  while read -r disk; do
+    case "$disk" in
+      "" | "$DIR/$name.qcow2" | "$DIR/$name-seed.iso") ;;
+      *) die "$name uses $disk, which is not a lab disk. Nothing was changed." ;;
+    esac
+  done <<< "$disks"
+}
+
+# Everything that could make create fail, checked before rebuild deletes anything.
+preflight() {
+  local tool
+  for tool in $TOOLS; do has_tool "$tool" >/dev/null || die "$tool is not installed"; done
+  if [ "$1" != bm01 ]; then
+    ssh_key >/dev/null
+    base_image
+  fi
+}
+
 create() {
   local name=$1 key tmp nics
   spec "$name"
-  if virsh dominfo "$name" >/dev/null 2>&1; then die "$name already exists"; fi
+  if exists "$name"; then die "$name already exists"; fi
   if [ -e "$DIR/$name.qcow2" ]; then die "$DIR/$name.qcow2 already exists"; fi
 
   if [ "$name" = bm01 ]; then
@@ -151,7 +186,6 @@ create() {
 
   key=$(ssh_key)
   networks
-  base_image
   qemu-img create -q -f qcow2 -F qcow2 -b "$DIR/$IMAGE" "$DIR/$name.qcow2" "$disk"
   tmp=$(mktemp -d)
   user_data "$name" "$key" > "$tmp/user-data"
@@ -163,7 +197,7 @@ create() {
     nics+=(--network "network=lab-provider,model=virtio,mac=$(mac "$name" 1)")
   fi
   virt-install --name "$name" --vcpus "$vcpus" --memory "$memory" --cpu host-passthrough \
-    --osinfo linux2022 --import --graphics none --noautoconsole \
+    --osinfo linux2022 --import --graphics none --noautoconsole --metadata "description=$MARK" \
     --disk "path=$DIR/$name.qcow2,bus=virtio" --disk "path=$DIR/$name-seed.iso,device=cdrom" \
     "${nics[@]}"
   echo "When it has booted: ssh lab@$address"
@@ -173,7 +207,8 @@ create() {
 delete() {
   local name=$1
   spec "$name"
-  if virsh dominfo "$name" >/dev/null 2>&1; then
+  require_ours "$name"
+  if exists "$name"; then
     virsh destroy "$name" >/dev/null 2>&1 || true
     virsh undefine "$name" --nvram
   fi
@@ -199,8 +234,9 @@ main() {
   local cmd=${1:-}
   case "$cmd" in
     check) check ;;
-    create | delete) need_root; spec "${2:-}"; "$cmd" "$2" ;;
-    rebuild) need_root; spec "${2:-}"; delete "$2"; create "$2" ;;
+    create) need_root; spec "${2:-}"; preflight "$2"; create "$2" ;;
+    delete) need_root; spec "${2:-}"; delete "$2" ;;
+    rebuild) need_root; spec "${2:-}"; require_ours "$2"; preflight "$2"; delete "$2"; create "$2" ;;
     offline | online) need_root; "$cmd" ;;
     *) usage; exit 2 ;;
   esac

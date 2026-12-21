@@ -6,8 +6,14 @@ Commands on every page are for bash. If you use another shell, run `bash` first.
 
 ```bash
 sudo apt install qemu-system-x86 qemu-utils ovmf libvirt-daemon-system libvirt-clients \
-  virtinst cloud-image-utils nftables curl python3-venv python3-libvirt kubectl
+  virtinst cloud-image-utils nftables curl git python3-venv python3-libvirt kubectl ansible-core
 sudo usermod -aG libvirt "$USER"    # log out and back in afterwards
+```
+
+The lab VMs only accept an SSH key. Tailscale SSH does not create one, so make sure this host has its own:
+
+```bash
+[ -f ~/.ssh/id_ed25519.pub ] || ssh-keygen -t ed25519
 host/lab.sh check
 ```
 
@@ -29,6 +35,8 @@ ssh lab@10.77.0.11 'cloud-init status --wait; ls -l /dev/kvm; ip -br addr'
 **Done when** the second machine gives the same output as the first.
 
 **Undo:** `sudo host/lab.sh delete cloud01`
+
+The script marks every VM it creates and refuses to delete one without that mark, or one that uses other disks. `rebuild` checks the SSH key and base image before it deletes anything.
 
 ## Result
 

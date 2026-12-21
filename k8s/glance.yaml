@@ -1,14 +1,18 @@
-# render.sh supplies the image digest and the glance-config Secret.
+# promote.sh adds the image digest. The glance-config Secret comes from config.sh, outside Git.
 apiVersion: v1
 kind: Namespace
 metadata:
   name: glance
+  annotations:
+    kustomize.toolkit.fluxcd.io/prune: disabled
 ---
 apiVersion: v1
 kind: PersistentVolumeClaim
 metadata:
   name: glance-images
   namespace: glance
+  annotations:
+    kustomize.toolkit.fluxcd.io/prune: disabled
 spec:
   accessModes: [ReadWriteOnce]
   resources:
