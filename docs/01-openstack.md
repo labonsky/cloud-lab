@@ -8,16 +8,17 @@ Launch one instance from Horizon. You only need the Debian host and `cloud01`.
 
 ### Debian host
 
-Connect over Tailscale SSH. In Zellij, start `bash` if you use Fish. Run host commands from the repository root.
+Connect over Tailscale SSH. In Zellij, start `bash` if you use Fish.
 
 ```bash
 sudo apt update
 sudo apt install qemu-system-x86 qemu-utils ovmf libvirt-daemon-system libvirt-clients \
-  virtinst cloud-image-utils curl git openssh-client python3-venv
+  virtinst cloud-image-utils curl git python3-venv
 sudo usermod -aG libvirt "$USER"
+git clone https://github.com/labonsky/cloud-lab.git
 ```
 
-Start a fresh login and a new Zellij session for the new group to apply. The lab VMs only accept an SSH key. Tailscale SSH does not create one, so make sure this host has its own:
+Start a fresh login and a new Zellij session for the new group to apply. Run all host commands from the `cloud-lab` folder. The lab VMs only accept an SSH key. Tailscale SSH does not create one, so make sure this host has its own:
 
 ```bash
 [ -f ~/.ssh/id_ed25519.pub ] || ssh-keygen -t ed25519
@@ -88,21 +89,21 @@ openstack subnet create first-subnet --network first-net --subnet-range 192.168.
 
 ### Open Horizon
 
-On your **workstation**, replace `USER` with your Debian login and use the host's Tailscale name. Leave this tunnel open.
+On your **workstation**, replace `USER` with your Debian login and `HOST` with the host's Tailscale name. Leave this tunnel open.
 
 ```bash
-ssh -N -L 8080:10.77.0.20:80 USER@labonsky-lab
+ssh -N -L 8080:10.77.0.20:80 USER@HOST
 ```
 
 Visit [Horizon](http://127.0.0.1:8080/). Use `admin`, domain `Default` if prompted, and the admin password from the host's `private/clouds.yaml`. Select the admin project.
 
 1. In **Project → Compute → Instances**, choose **Launch Instance**.
-2. Name it `first-vm`. Choose the `debian-13` image and turn off **Create New Volume**.
+2. Name it `first-vm`. Choose the `debian-13` image. If you see **Create New Volume**, choose **No**.
 3. Pick `lab.small` and `first-net`. Launch and open the instance's **Log** tab.
 
 ## Troubleshooting
 
-If the dashboard is unreachable, run `curl -I http://10.77.0.20/` on the host to separate a tunnel issue from a Kolla issue. For a failed launch, inspect `openstack server show first-vm`. Record any fix here.
+If prechecks say the clock is not synchronized, wait a minute and run them again. If the dashboard is unreachable, run `curl -I http://10.77.0.20/` on the host to separate a tunnel issue from a Kolla issue. For a failed launch, inspect `openstack server show first-vm`. Record any fix here.
 
 ## Verification
 

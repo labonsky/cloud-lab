@@ -11,27 +11,21 @@ From the repository root on the host, use Bash and [install Terraform](https://d
 ```bash
 source .venv/bin/activate
 export OS_CLIENT_CONFIG_FILE=$PWD/private/clouds.yaml OS_CLOUD=kolla-admin
-openstack project list
-openstack network list
-openstack quota show
-```
-
-```bash
 export TF_VAR_image_id=$(openstack image show debian-13 -f value -c id)
 export TF_VAR_flavor_id=$(openstack flavor show lab.small -f value -c id)
 terraform -chdir=tenant init
 terraform -chdir=tenant apply
-python3 checks/boot.py "$(terraform -chdir=tenant output -raw server_id)"
+python3 tenant/boot.py "$(terraform -chdir=tenant output -raw server_id)"
 ```
 
-`ACTIVE` only means Nova started a VM. The check also waits for a line that Debian prints at the end of its first boot. Confirm hardware acceleration too:
+`ACTIVE` only means Nova started a VM. The check also waits for a line that Debian prints at the end of its first boot. Confirm that the same server is a hardware-accelerated VM on `cloud01`:
 
 ```bash
-ssh lab@10.77.0.11 "sudo docker exec nova_libvirt virsh list --all --uuid"
-ssh lab@10.77.0.11 "ps -eo args | grep -m1 '[a]ccel'"
+ssh lab@10.77.0.11 sudo docker exec nova_libvirt virsh dumpxml \
+  "$(terraform -chdir=tenant output -raw server_id)" | grep '<domain type'
 ```
 
-The UUID should match the server, and the second command should mention `kvm`.
+Expect `type='kvm'`. `qemu` would mean slow software emulation.
 
 ### Take the compute node out for maintenance
 
@@ -49,7 +43,7 @@ Use the compute hostname from the list if it differs from `cloud01`. Expect `blo
 openstack compute service set --enable cloud01 nova-compute
 openstack server delete blocked --wait
 terraform -chdir=tenant apply -replace=openstack_compute_instance_v2.lab
-python3 checks/boot.py "$(terraform -chdir=tenant output -raw server_id)"
+python3 tenant/boot.py "$(terraform -chdir=tenant output -raw server_id)"
 ```
 
 Be able to explain how this differs from the node failing.

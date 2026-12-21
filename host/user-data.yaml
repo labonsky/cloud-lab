@@ -8,4 +8,5 @@ users:
     ssh_authorized_keys:
       - "@SSH_KEY@"
 package_update: true
-packages: [ca-certificates, curl, git, python3-venv, qemu-guest-agent]
+# Kolla refuses to deploy without a running time service.
+packages: [ca-certificates, curl, git, python3-venv, qemu-guest-agent, systemd-timesyncd]
