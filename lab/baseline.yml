@@ -1,0 +1,25 @@
+---
+- name: Prepare disposable Debian 13 lab guests
+  hosts: lab_guests
+  become: true
+  tasks:
+    - name: Require Debian Trixie
+      ansible.builtin.assert:
+        that:
+          - ansible_facts.distribution == 'Debian'
+          - ansible_facts.distribution_major_version == '13'
+    - name: Install administration tools
+      ansible.builtin.apt:
+        name: [ca-certificates, curl, git, python3-venv, sudo, qemu-guest-agent]
+        state: present
+        update_cache: true
+        cache_valid_time: 3600
+    - name: Check virtualization device on the compute guest
+      ansible.builtin.stat:
+        path: /dev/kvm
+      register: kvm
+      when: inventory_hostname == 'cloud01'
+    - name: Require accelerated virtualization on cloud01
+      ansible.builtin.assert:
+        that: kvm.stat.ischr | default(false)
+      when: inventory_hostname == 'cloud01'
