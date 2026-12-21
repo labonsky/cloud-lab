@@ -25,4 +25,15 @@ Record the old and new pod names and the API response. Explain why the service a
 
 **Observed result** — pending.
 
-Pick another exercise only when useful. Automate a repeated step with Ansible, add monitoring, deliver the API through GitOps, or try a disconnected release with a local registry. Practise a restore before attempting an OpenStack update. None of these requires moving Glance.
+## Later
+
+Start these once projects 1 to 4 have run. They were written earlier and never tested, so expect to adjust them. Use the current `host/lab.sh`, not the old copy.
+
+| Topic | Starting point |
+| --- | --- |
+| Run an OpenStack service image on Kubernetes, released and rolled back through GitOps | [Glance on Kubernetes](https://github.com/labonsky/cloud-lab/blob/992c4d7421c0c547041050b4f726634d2f0262bbb4c92f54108769e8487de0e4/docs/4-glance.md) |
+| Set up a machine with Ansible | [k8s01 playbook](https://github.com/labonsky/cloud-lab/blob/992c4d7421c0c547041050b4f726634d2f0262bbb4c92f54108769e8487de0e4/k8s/setup.yml) |
+| Backup and restore, a security patch, an OpenStack update | [Operations](https://github.com/labonsky/cloud-lab/blob/992c4d7421c0c547041050b4f726634d2f0262bbb4c92f54108769e8487de0e4/docs/5-operations.md) |
+| Release without internet access | [Offline release](https://github.com/labonsky/cloud-lab/blob/992c4d7421c0c547041050b4f726634d2f0262bbb4c92f54108769e8487de0e4/docs/5-operations.md#offline-release) |
+
+Practise a restore before attempting an OpenStack update.

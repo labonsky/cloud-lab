@@ -1,5 +1,5 @@
 ---
-# Milestone 3. Copy to /etc/kolla/globals.d/ on cloud01.
+# Project 3. Copy to /etc/kolla/globals.d/ on cloud01.
 enable_ironic: true
 enable_ironic_neutron_agent: true
 # Only needed to inspect unknown nodes. Neutron serves DHCP to enrolled ones.

@@ -54,6 +54,7 @@ class HostScriptTests(ScriptCase):
     def virsh(self, description=MARK, disk=None):
         disk = disk or f"{self.images}/cloud01.qcow2"
         self.tool("virsh", f"""case "$1" in
+  list) echo cloud01 ;;
   desc) echo "{description}" ;;
   domblklist) printf ' Type Device Target Source\\n----\\n file disk vda {disk}\\n file cdrom sda -\\n' ;;
 esac""")
@@ -86,8 +87,23 @@ esac""")
     def test_libvirt_unavailable_keeps_disk(self):
         (self.images / "cloud01.qcow2").touch()
         self.tool("virsh", "exit 1")
+        for command in ("create", "delete", "rebuild"):
+            with self.subTest(command=command):
+                result = self.lab(command, "cloud01")
+                self.assert_untouched(result)
+                self.assertIn("cannot reach libvirt", result.stderr)
+
+    def test_leftover_disk_can_be_cleaned_up(self):
+        # A failed create can leave a disk behind without a VM.
+        self.tool("virsh")
         for command in ("delete", "rebuild"):
-            self.assert_untouched(self.lab(command, "cloud01"))
+            with self.subTest(command=command):
+                (self.images / "cloud01.qcow2").touch()
+                self.assertIn("lab.sh delete cloud01", self.lab("create", "cloud01").stderr)
+                result = self.lab(command, "cloud01")
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertFalse((self.images / "cloud01.qcow2").exists())
+        self.assertNotRegex(self.log.read_text(), "virsh (destroy|undefine)")
 
     def test_foreign_vm_is_never_deleted(self):
         (self.images / "cloud01.qcow2").touch()
@@ -112,7 +128,7 @@ esac""")
         self.assertFalse((self.images / "cloud01.qcow2").exists())
 
     def test_created_vms_carry_the_mark(self):
-        self.tool("virsh", '[ "$1" != dominfo ]')
+        self.tool("virsh")
         for name in ("cloud01", "k8s01", "bm01"):
             result = self.lab("create", name)
             self.assertEqual(result.returncode, 0, result.stderr)

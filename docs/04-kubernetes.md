@@ -11,7 +11,7 @@ On the host, run `sudo host/lab.sh create k8s01`. Once SSH is available, connect
 ```bash
 cloud-init status --wait
 curl -sfL https://get.k3s.io -o install-k3s.sh
-sudo sh install-k3s.sh
+sudo INSTALL_K3S_VERSION=v1.37.4+k3s1 sh install-k3s.sh
 sudo k3s kubectl wait --for=condition=Ready node/k8s01 --timeout=180s
 sudo k3s kubectl apply -f - <<'YAML'
 apiVersion: apps/v1
