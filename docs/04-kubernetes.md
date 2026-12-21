@@ -2,7 +2,7 @@
 
 ## Goal
 
-Deploy a small service, change its response and roll it back. Only the host setup from [project 1](01-openstack.md) is needed. Glance stays on `cloud01`.
+Deploy a small service, change its response and roll it back. Only the host setup from [project 1](01-openstack.md) is needed.
 
 ## Commands
 
@@ -12,7 +12,6 @@ On the host, run `sudo host/lab.sh create k8s01`. Once SSH is available, connect
 cloud-init status --wait
 curl -sfL https://get.k3s.io -o install-k3s.sh
 sudo INSTALL_K3S_VERSION=v1.37.4+k3s1 sh install-k3s.sh
-sudo k3s kubectl wait --for=condition=Ready node/k8s01 --timeout=180s
 sudo k3s kubectl apply -f - <<'YAML'
 apiVersion: apps/v1
 kind: Deployment
@@ -58,12 +57,22 @@ sudo k3s kubectl rollout status deployment/hello
 curl -fsS --retry 5 --retry-connrefused "$url"
 ```
 
+Then delete the pod and watch Kubernetes replace it:
+
+```bash
+sudo k3s kubectl get pods -l app=hello
+sudo k3s kubectl delete pod -l app=hello
+sudo k3s kubectl rollout status deployment/hello
+sudo k3s kubectl get pods -l app=hello
+curl -fsS --retry 5 --retry-connrefused "$url"
+```
+
 ## Troubleshooting
 
 Use `sudo k3s kubectl describe pods` for image and readiness errors. Check `sudo k3s kubectl logs deployment/hello` for Python errors.
 
 ## Verification
 
-Record the three responses. Expect `v1`, `v2`, then `v1`. For storage practice, mount a PVC and check whether a file survives pod replacement. Keep the API running for [project 5](05-platform.md), or remove it with `sudo k3s kubectl delete service/hello deployment/hello`.
+Expect `v1`, `v2`, then `v1` after rollback and again after replacement. Explain why the pod name changed but the service address did not. For storage practice, mount a PVC and check whether a file survives pod replacement. Clean up the API with `sudo k3s kubectl delete service/hello deployment/hello`.
 
 **Observed result** — pending.

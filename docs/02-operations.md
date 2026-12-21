@@ -12,10 +12,16 @@ export OS_CLIENT_CONFIG_FILE="$PWD/private/clouds.yaml" OS_CLOUD=kolla-admin
 terraform -chdir=tenant init
 terraform -chdir=tenant apply
 server=$(terraform -chdir=tenant output -raw server_id)
-python3 checks/boot.py "$server"
+python3 tenant/boot.py "$server"
 ```
 
 [Terraform](../tenant/main.tf) passes cloud-init instructions on a config drive. Nova reports `ACTIVE` before Debian finishes booting. The check waits for `LAB_DEBIAN_READY` in the console. If it fails, run `openstack console log show debian13-test`.
+
+To check acceleration, inspect the domain for that exact server. Expect `type='kvm'`.
+
+```bash
+ssh lab@10.77.0.11 sudo docker exec nova_libvirt virsh dumpxml "$server" | grep '<domain type'
+```
 
 ## Pause scheduling
 
@@ -40,12 +46,10 @@ openstack server delete blocked --wait
 
 ```bash
 terraform -chdir=tenant apply -replace=openstack_compute_instance_v2.lab
-python3 checks/boot.py "$(terraform -chdir=tenant output -raw server_id)"
+python3 tenant/boot.py "$(terraform -chdir=tenant output -raw server_id)"
 terraform -chdir=tenant plan
 ```
 
 Record the fault, whether the existing VM stayed up, and the new boot result. Expect a clean plan. Remove just the Terraform VM with `terraform -chdir=tenant destroy`.
-
-Optional exercises include checking the image store with `python3 checks/glance.py http://10.77.0.20:9292 --all` and creating a project with a small quota in Horizon.
 
 **Observed result** — pending.

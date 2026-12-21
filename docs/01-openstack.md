@@ -38,21 +38,21 @@ host/openstack.sh
 
 ## Open Horizon
 
-On your workstation, replace `USER` with your Debian login. Leave this tunnel open.
+On your workstation, replace `USER` with your Debian login and `HOST` with the Tailscale name of your Debian host. Leave this tunnel open.
 
 ```bash
-ssh -N -L 8080:10.77.0.20:80 USER@labonsky-lab
+ssh -N -L 8080:10.77.0.20:80 USER@HOST
 ```
 
 1. Open [Horizon](http://127.0.0.1:8080/). Use `admin`, domain `Default` if prompted, and the `kolla-admin` password from `private/clouds.yaml` on the host.
 2. Select the admin project. Open **Project → Compute → Instances → Launch Instance**.
-3. Name it `first-vm`, select the `debian-13` image and turn off **Create New Volume**.
+3. Name it `first-vm`, select the `debian-13` image and turn off **Create New Volume** if shown.
 4. Choose `lab.small` and `first-net`. Launch and open the instance's **Log** tab.
 
 ## Verify
 
 Look for Debian's login prompt or cloud-init completion. Keep the image, flavor and network for [project 2](02-operations.md). You can delete `first-vm` in Horizon.
 
-If the dashboard is unreachable, run `curl -I http://10.77.0.20/` on the host to check the tunnel's destination. For a failed launch, inspect the instance's **Overview** tab.
+If the precheck reports an unsynchronized clock, check `timedatectl` inside `cloud01` and retry after sync. If the dashboard is unreachable, run `curl -I http://10.77.0.20/` on the host to check the tunnel's destination. For a failed launch, inspect the instance's **Overview** tab.
 
 **Observed result** — pending.

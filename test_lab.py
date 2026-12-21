@@ -5,52 +5,82 @@ import shutil
 import subprocess
 import tempfile
 import unittest
+from unittest.mock import Mock
 
-ROOT = Path(__file__).resolve().parent.parent
+from tenant import boot
+
+ROOT = Path(__file__).resolve().parent
 MARK = "managed-by: cloud-lab"
 
 
-class ScriptCase(unittest.TestCase):
-    """Runs scripts in a temporary folder with stand-ins for virsh, ssh and similar tools."""
+def nova(status, console=""):
+    return lambda args, **_: Mock(stdout=status if args[1] == "server" else console)
+
+
+class BootTests(unittest.TestCase):
+    def test_marker_on_its_own_line(self):
+        self.assertGreaterEqual(boot.verify("id", run=nova("ACTIVE", "x\r\nLAB_DEBIAN_READY\r\n")), 0)
+
+    def test_marker_after_login_prompt(self):
+        self.assertTrue(boot.booted("debian13-test login: LAB_DEBIAN_READY\n"))
+
+    def test_active_without_marker_fails(self):
+        self.assertFalse(boot.booted("failed to run: echo LAB_DEBIAN_READY > /dev/console"))
+        with self.assertRaises(TimeoutError):
+            boot.verify("id", seconds=0.05, run=nova("ACTIVE", "debian13-test login:"))
+
+    def test_nova_error(self):
+        with self.assertRaises(RuntimeError):
+            boot.verify("id", run=nova("ERROR"))
+
+    def test_terraform_prints_the_same_marker(self):
+        self.assertIn(f'printf "\\n{boot.MARKER}\\n"', (ROOT / "tenant/main.tf").read_text())
+
+
+class HostScriptTests(unittest.TestCase):
+    """Runs lab.sh in a temporary folder with stand-ins for virsh and similar tools."""
 
     def setUp(self):
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)
         self.root = Path(temp.name)
         self.bin = self.root / "bin"
-        self.bin.mkdir()
+        self.images = self.root / "images"
+        self.key = self.root / ".ssh/id_ed25519.pub"
+        for folder in (self.bin, self.images, self.key.parent):
+            folder.mkdir()
         self.log = self.root / "log"
         self.log.touch()
-
-    def tool(self, name, body="exit 0"):
-        path = self.bin / name
-        path.write_text(f'#!/bin/bash\necho "{name} $*" >> "{self.log}"\n{body}\n')
-        path.chmod(0o755)
-
-    def run_bash(self, *args, **env):
-        return subprocess.run(["bash", *args], cwd=self.root, text=True, capture_output=True, env={
-            **os.environ, "PATH": f"{self.bin}:{os.environ['PATH']}", **env})
-
-
-class HostScriptTests(ScriptCase):
-    def setUp(self):
-        super().setUp()
+        self.key.write_text("ssh-ed25519 AAAA me@host\n")
+        self.base = self.images / "debian-13-generic-amd64.qcow2"
+        self.base.write_bytes(b"image")
         shutil.copytree(ROOT / "host", self.root / "host")
-        self.images = self.root / "images"
-        self.images.mkdir()
         script = self.root / "host/lab.sh"
         text = script.read_text()
         for old, new in [("DIR=/var/lib/libvirt/images/cloud-lab", f"DIR={self.images}"),
+                         ("/sys/module/", f"{self.root}/module/"),
                          ('[ "$(id -u)" -eq 0 ]', "true")]:
             self.assertEqual(text.count(old), 1)
             text = text.replace(old, new)
         script.write_text(text)
         for name in ("virt-install", "qemu-img", "cloud-localds", "curl"):
             self.tool(name)
-        self.key = self.root / "key.pub"
-        self.key.write_text("ssh-ed25519 AAAA me@host\n")
-        self.base = self.images / "debian-13-generic-amd64.qcow2"
-        self.base.write_bytes(b"image")
+        self.tool("getent", f"echo user:x:1000:1000::{self.root}:/bin/bash")
+
+    def tool(self, name, body="exit 0"):
+        path = self.bin / name
+        path.write_text(f'#!/bin/bash\necho "{name} $*" >> "{self.log}"\n{body}\n')
+        path.chmod(0o755)
+
+    def bash(self, *args, **env):
+        return subprocess.run(["bash", *args], cwd=self.root, text=True, capture_output=True,
+                              env={**os.environ, **env, "PATH": f"{self.bin}:{os.environ['PATH']}"})
+
+    def lab(self, *args):
+        return self.bash("host/lab.sh", *args)
+
+    def sourced(self, script, *args):
+        return self.bash("-c", f". host/lab.sh; {script}", "bash", *args)
 
     def virsh(self, description=MARK, disk=None):
         disk = disk or f"{self.images}/cloud01.qcow2"
@@ -59,12 +89,6 @@ class HostScriptTests(ScriptCase):
   desc) echo "{description}" ;;
   domblklist) printf ' Type Device Target Source\\n----\\n file disk vda {disk}\\n file cdrom sda -\\n' ;;
 esac""")
-
-    def lab(self, *args, **env):
-        return self.run_bash("host/lab.sh", *args, **{"LAB_SSH_KEY": str(self.key), **env})
-
-    def sourced(self, script, *args, **env):
-        return self.run_bash("-c", f". host/lab.sh; {script}", "bash", *args, **env)
 
     def assert_untouched(self, result):
         self.assertNotEqual(result.returncode, 0)
@@ -79,11 +103,10 @@ esac""")
     def test_nested_check_with_only_one_cpu_vendor(self):
         for value, expected in (("1", 0), ("Y", 0), ("0", 1), ("N", 1)):
             with self.subTest(value=value):
-                folder = self.root / f"modules-{value}/kvm_amd/parameters"
-                folder.mkdir(parents=True)
+                folder = self.root / "module/kvm_amd/parameters"
+                folder.mkdir(parents=True, exist_ok=True)
                 (folder / "nested").write_text(value + "\n")
-                result = self.sourced("is_nested", KVM_MODULES=str(self.root / f"modules-{value}"))
-                self.assertEqual(result.returncode, expected)
+                self.assertEqual(self.sourced("is_nested").returncode, expected)
 
     def test_libvirt_unavailable_keeps_disk(self):
         (self.images / "cloud01.qcow2").touch()
@@ -117,7 +140,8 @@ esac""")
     def test_rebuild_without_ssh_key_keeps_the_vm(self):
         (self.images / "cloud01.qcow2").touch()
         self.virsh()
-        result = self.lab("rebuild", "cloud01", LAB_SSH_KEY=str(self.root / "missing.pub"))
+        self.key.unlink()
+        result = self.lab("rebuild", "cloud01")
         self.assert_untouched(result)
         self.assertIn("ssh-keygen", result.stderr)
 
@@ -168,25 +192,21 @@ fi""")
         self.tool("virsh")
         self.tool("cloud-localds", "exit 1")
         self.key.write_text('ssh-ed25519 AAAA name "with quotes"')
-        self.assertEqual(self.sourced("ssh_key", LAB_SSH_KEY=str(self.key)).stdout.strip(), "ssh-ed25519 AAAA")
+        self.assertEqual(self.sourced("ssh_key").stdout.strip(), "ssh-ed25519 AAAA")
         tmp = self.root / "tmp"
         tmp.mkdir()
-        self.assertNotEqual(self.lab("create", "cloud01", TMPDIR=str(tmp)).returncode, 0)
+        self.assertNotEqual(self.bash("host/lab.sh", "create", "cloud01", TMPDIR=str(tmp)).returncode, 0)
         self.assertEqual(list(tmp.iterdir()), [])
 
     def test_cloud_init_values(self):
         key = "ssh-ed25519 AAAA/b+c me&you@host"
-        text = self.sourced('user_data cloud01 "$1"', key).stdout
+        text = self.sourced('spec cloud01; user_data "$1"', key).stdout
         self.assertIn(f'- "{key}"', text)
         self.assertNotIn("@NAME@", text)
-        self.assertIn("prov0", self.sourced("network_config cloud01 10.77.0.11").stdout)
-        self.assertNotIn("prov0", self.sourced("network_config k8s01 10.77.0.12").stdout)
+        self.assertIn("prov0", self.sourced("spec cloud01; network_config").stdout)
+        self.assertNotIn("prov0", self.sourced("spec k8s01; network_config").stdout)
 
-
-class OpenStackTests(ScriptCase):
-    def setUp(self):
-        super().setUp()
-        (self.root / "host").mkdir()
+    def mock_deploy(self):
         script = (ROOT / "host/openstack.sh").read_text()
         (self.root / "host/openstack.sh").write_text(script.replace("EUID == 0", "0"))
         self.tool("ssh", """
@@ -210,16 +230,18 @@ esac
 """)
 
     def test_retry_finishes_partial_setup_once(self):
-        self.assertNotEqual(self.run_bash("host/openstack.sh", FAIL_LIST="network").returncode, 0)
+        self.mock_deploy()
+        self.assertNotEqual(self.bash("host/openstack.sh", FAIL_LIST="network").returncode, 0)
         self.assertFalse((self.root / "network").exists())
         self.assertFalse(list((self.root / "private").glob("debian.*")))
-        result = self.run_bash("host/openstack.sh")
+        result = self.bash("host/openstack.sh")
         self.assertEqual(result.returncode, 0, result.stderr)
         for kind in ("image", "flavor", "network", "subnet"):
             self.assertEqual(self.log.read_text().count(f"openstack {kind} create "), 1)
 
     def test_failed_deploy_stops_before_cli(self):
-        self.assertNotEqual(self.run_bash("host/openstack.sh", DEPLOY_RC="1").returncode, 0)
+        self.mock_deploy()
+        self.assertNotEqual(self.bash("host/openstack.sh", DEPLOY_RC="1").returncode, 0)
         self.assertNotIn("openstack ", self.log.read_text())
 
 
