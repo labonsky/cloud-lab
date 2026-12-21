@@ -46,7 +46,9 @@ resource "openstack_compute_instance_v2" "lab" {
   name      = "debian13-test"
   image_id  = var.image_id
   flavor_id = var.flavor_id
-  user_data = <<-CONFIG
+  # Boot settings travel on a small disk, so the check does not depend on tenant networking.
+  config_drive = true
+  user_data    = <<-CONFIG
     #cloud-config
     runcmd:
       - [sh, -c, '. /etc/os-release && test "$ID-$VERSION_ID" = debian-13 && printf "\nLAB_DEBIAN_READY\n" > /dev/console']

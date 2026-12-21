@@ -2,7 +2,7 @@
 
 ## Goal
 
- Ironic installs Debian on a machine it controls through Redfish and PXE. The machine is a VM, but Ironic treats it like a server.
+Ironic installs Debian on a machine it controls through Redfish and PXE. The machine is a VM, but Ironic treats it like a server.
 
 ## Commands
 
@@ -14,8 +14,14 @@ mkdir -p /etc/kolla/config/ironic
 url=https://tarballs.opendev.org/openstack/ironic-python-agent/dib/files/ipa-debian-stable-2026.1
 for f in kernel initramfs; do
   curl -fL "$url.$f" -o "/etc/kolla/config/ironic/ironic-agent.$f"
-  curl -fsSL "$url.$f.sha256"; sha256sum "/etc/kolla/config/ironic/ironic-agent.$f"
-done    # each pair of checksums must match
+  sum=$(sha256sum "/etc/kolla/config/ironic/ironic-agent.$f" | cut -d' ' -f1)
+  curl -fsSL "$url.$f.sha256" | grep -q "$sum" && echo "$f checksum ok" || echo "$f checksum WRONG"
+done
+```
+
+Continue only if both checksums are ok.
+
+```bash
 cp ~/globals.d/20-ironic.yml /etc/kolla/globals.d/
 kolla-ansible prechecks -i all-in-one
 kolla-ansible deploy -i all-in-one

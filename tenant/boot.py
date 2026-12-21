@@ -39,5 +39,9 @@ if __name__ == "__main__":
     args = parser.parse_args()
     try:
         print("PASS: Debian booted. Seconds since the check began:", verify(str(args.server)))
+    except FileNotFoundError:
+        raise SystemExit("FAIL: the openstack command is missing. Run: source .venv/bin/activate")
+    except subprocess.CalledProcessError as exc:
+        raise SystemExit(f"FAIL: {exc.stderr.strip()}")
     except (TimeoutError, RuntimeError, subprocess.SubprocessError) as exc:
         raise SystemExit(f"FAIL: {exc}")
