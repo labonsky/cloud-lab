@@ -25,7 +25,7 @@ ssh lab@10.77.0.11 sudo docker exec nova_libvirt virsh dumpxml "$server" | grep 
 
 ## Pause scheduling
 
-List the compute hosts. Use the actual host name in both `service set` commands if it differs from `cloud01`.
+List the compute hosts, then disable `cloud01`.
 
 ```bash
 openstack compute service list --service nova-compute

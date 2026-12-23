@@ -41,13 +41,7 @@ report() { # DESCRIPTION COMMAND...
   if ( "$@" ) >/dev/null 2>&1; then echo "ok    $text"; else echo "FAIL  $text"; bad=1; fi
 }
 is_debian_13() { grep -q '^ID=debian' /etc/os-release && grep -q '^VERSION_ID="13"' /etc/os-release; }
-is_nested() { # Only one of the two files exists on a given machine.
-  local file
-  for file in /sys/module/kvm_{amd,intel}/parameters/nested; do
-    if [ -r "$file" ] && grep -qxE '1|Y' "$file"; then return 0; fi
-  done
-  return 1
-}
+is_nested() { grep -qxE '1|Y' /sys/module/kvm_amd/parameters/nested; }
 has_memory() { [ "$(awk '/MemAvailable/ {print int($2 / 1048576)}' /proc/meminfo)" -ge 70 ]; }
 subnets_free() { ! ip -4 route show | grep -v 'dev virbr-lab' | grep -qE '^10\.7[78]\.0\.'; }
 

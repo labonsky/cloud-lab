@@ -4,7 +4,7 @@ Launch one instance from Horizon. Everything runs on your Debian 13 host. Only t
 
 ## Prepare the host
 
-Connect over Tailscale SSH. In Zellij, run `bash` if you use Fish. Install these packages on the host.
+Connect over Tailscale SSH. In Zellij, run `bash`. Install these packages on the host.
 
 ```bash
 sudo apt update
@@ -13,14 +13,14 @@ sudo apt install qemu-system-x86 qemu-utils ovmf libvirt-daemon-system libvirt-c
 sudo usermod -aG libvirt "$USER"
 ```
 
-Reconnect and start a fresh Zellij session to pick up the group. In Bash, switch to your checkout of `cloud-lab`. For a fresh checkout, use `git clone https://github.com/labonsky/cloud-lab.git && cd cloud-lab`. SSH from the host to the guests needs its own key.
+Reconnect and start a fresh Zellij session to pick up the group. In Bash, run `cd ~/projects/cloud-lab`. SSH from the host to the guests needs its own key.
 
 ```bash
 [ -f ~/.ssh/id_ed25519.pub ] || ssh-keygen -t ed25519
 host/lab.sh check
 ```
 
-Resolve any `FAIL` first. For nested KVM, check the BIOS virtualization setting and the `nested` parameter of `kvm_amd` or `kvm_intel`.
+Resolve any `FAIL` first. For nested KVM, check the BIOS virtualization setting and `/sys/module/kvm_amd/parameters/nested`.
 
 ## Deploy
 
