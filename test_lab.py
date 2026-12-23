@@ -100,7 +100,7 @@ esac""")
             with self.subTest(name=name):
                 self.assertIn("VM must be", self.lab("delete", name).stderr)
 
-    def test_nested_check_with_only_one_cpu_vendor(self):
+    def test_nested_check(self):
         for value, expected in (("1", 0), ("Y", 0), ("0", 1), ("N", 1)):
             with self.subTest(value=value):
                 folder = self.root / "module/kvm_amd/parameters"
