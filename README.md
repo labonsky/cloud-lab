@@ -3,7 +3,8 @@
 ## TL;DR
 
 - Use KVM and libvirt on one Debian 13 host.
-- Start with [Project 1](docs/01-openstack.md). Run host commands in Bash from `~/projects/cloud-lab`. Create each VM only when needed.
+- Start with [Project 1](docs/01-openstack.md). Create each VM only when needed.
+- Run host commands in Bash from `~/projects/cloud-lab`.
 - **Status** — host virtualization checks pending. No projects deployed yet.
 
 ## Projects
@@ -21,7 +22,8 @@
 
 ## Verify
 
-- See the [host script](host/lab.sh) for VM addresses and [Project 1](docs/01-openstack.md) for the Horizon tunnel.
+- Find VM addresses in [host/lab.sh](host/lab.sh).
+- Open the [Horizon tunnel](docs/01-openstack.md#open-horizon) on your workstation.
 - Record verified results on each project page. Keep secrets and raw output out of Git.
 - Run `python3 -m unittest` after code changes.
 

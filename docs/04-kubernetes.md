@@ -1,17 +1,22 @@
-# 4 · Run a Python API on k3s
+# 4 · Run a Python API on K3s
 
-## Goal
+## Prepare the VM
 
-Deploy a small service, change its response and roll it back. Only the host setup from [project 1](01-openstack.md) is needed.
-
-## Commands
-
-On the host, run `sudo host/lab.sh create k8s01`. Once SSH is available, connect with `ssh lab@10.77.0.12`. Run everything below inside that VM.
+- Complete [project 1 host setup](01-openstack.md#prepare-the-host).
+- On the host, run `sudo host/lab.sh create k8s01`.
+- Connect with `ssh lab@10.77.0.12`. Stay in this VM.
 
 ```bash
 cloud-init status --wait
 curl -sfL https://get.k3s.io -o install-k3s.sh
 sudo INSTALL_K3S_VERSION=v1.37.4+k3s1 sh install-k3s.sh
+```
+
+## Deploy the API
+
+- Keep the same shell for `$url`.
+
+```bash
 sudo k3s kubectl apply -f - <<'YAML'
 apiVersion: apps/v1
 kind: Deployment
@@ -49,15 +54,27 @@ sudo k3s kubectl rollout status deployment/hello
 sudo k3s kubectl expose deployment hello --port=80 --target-port=8000
 url=http://$(sudo k3s kubectl get service hello -o jsonpath='{.spec.clusterIP}')
 curl -fsS --retry 5 --retry-connrefused "$url"
+```
+
+## Update and roll back
+
+- Confirm `v1`, then change the response to `v2`.
+
+```bash
 sudo k3s kubectl set env deployment/hello VERSION=v2
 sudo k3s kubectl rollout status deployment/hello
 curl -fsS --retry 5 --retry-connrefused "$url"
+```
+
+- Confirm `v2`, then roll back to `v1`.
+
+```bash
 sudo k3s kubectl rollout undo deployment/hello
 sudo k3s kubectl rollout status deployment/hello
 curl -fsS --retry 5 --retry-connrefused "$url"
 ```
 
-Then delete the pod and watch Kubernetes replace it:
+## Verify pod replacement
 
 ```bash
 sudo k3s kubectl get pods -l app=hello
@@ -67,12 +84,18 @@ sudo k3s kubectl get pods -l app=hello
 curl -fsS --retry 5 --retry-connrefused "$url"
 ```
 
+- Expect `v1`, a new pod name and the same service address. Explain why.
+- For storage practice, check whether a file on a PVC survives pod replacement.
+
 ## Troubleshooting
 
-Use `sudo k3s kubectl describe pods` for image and readiness errors. Check `sudo k3s kubectl logs deployment/hello` for Python errors.
+- **Image or readiness errors** — run `sudo k3s kubectl describe pods`.
+- **Python errors** — run `sudo k3s kubectl logs deployment/hello`.
 
-## Verification
+## Remove the API
 
-Expect `v1`, `v2`, then `v1` after rollback and again after replacement. Explain why the pod name changed but the service address did not. For storage practice, mount a PVC and check whether a file survives pod replacement. Clean up the API with `sudo k3s kubectl delete service/hello deployment/hello`.
+```bash
+sudo k3s kubectl delete service/hello deployment/hello
+```
 
 **Observed result** — pending.
