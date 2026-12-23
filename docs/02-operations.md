@@ -1,23 +1,29 @@
 # 2 · Operate the cloud
 
-Use Terraform to boot a second VM on the same network. Then watch what happens when the only compute node stops accepting new work.
+Test scheduling during maintenance.
 
 ## Boot and verify
 
-Install [Terraform](https://developer.hashicorp.com/terraform/install) on the host. From the repository root in Bash, load the CLI profile in each new session.
+- Install [Terraform](https://developer.hashicorp.com/terraform/install) on the host.
+- Load the CLI profile from the repo root in each Bash session.
 
 ```bash
 source .venv/bin/activate
 export OS_CLIENT_CONFIG_FILE="$PWD/private/clouds.yaml" OS_CLOUD=kolla-admin
+```
+
+- Boot `debian13-test` with [Terraform](../tenant/main.tf).
+
+```bash
 terraform -chdir=tenant init
 terraform -chdir=tenant apply
 server=$(terraform -chdir=tenant output -raw server_id)
 python3 tenant/boot.py "$server"
 ```
 
-[Terraform](../tenant/main.tf) passes cloud-init instructions on a config drive. Nova reports `ACTIVE` before Debian finishes booting. The check waits for `LAB_DEBIAN_READY` in the console. If it fails, run `openstack console log show debian13-test`.
-
-To check acceleration, inspect the domain for that exact server. Expect `type='kvm'`.
+- Nova may report `ACTIVE` early. The [check](../tenant/boot.py) waits for `LAB_DEBIAN_READY` from cloud-init.
+- On failure, run `openstack console log show debian13-test`.
+- Check the server’s domain for `type='kvm'`.
 
 ```bash
 ssh lab@10.77.0.11 sudo docker exec nova_libvirt virsh dumpxml "$server" | grep '<domain type'
@@ -25,24 +31,37 @@ ssh lab@10.77.0.11 sudo docker exec nova_libvirt virsh dumpxml "$server" | grep 
 
 ## Pause scheduling
 
-List the compute hosts, then disable `cloud01`.
+- Confirm `cloud01` is the compute host.
 
 ```bash
 openstack compute service list --service nova-compute
+```
+
+- Disable scheduling. Expect the request for `blocked` to fail.
+
+```bash
 openstack compute service set --disable --disable-reason maintenance cloud01 nova-compute
 openstack server create blocked --flavor lab.small --image debian-13 --network first-net --wait
 ```
 
-Expect the last command to fail. Check the fault and the existing VM, then **re-enable scheduling** even if the failure looks different.
+- Check the fault and the running VM.
 
 ```bash
 openstack server show blocked -c status -c fault
 openstack server list
-openstack compute service set --enable cloud01 nova-compute
-openstack server delete blocked --wait
 ```
 
+- **Always re-enable scheduling**, including after unexpected failures.
+
+```bash
+openstack compute service set --enable cloud01 nova-compute
+```
+
+- If `blocked` exists, remove it with `openstack server delete blocked --wait`.
+
 ## Prove recovery
+
+- Replace the Terraform VM and verify the new boot.
 
 ```bash
 terraform -chdir=tenant apply -replace=openstack_compute_instance_v2.lab
@@ -50,6 +69,12 @@ python3 tenant/boot.py "$(terraform -chdir=tenant output -raw server_id)"
 terraform -chdir=tenant plan
 ```
 
-Record the fault, whether the existing VM stayed up, and the new boot result. Expect a clean plan. Remove just the Terraform VM with `terraform -chdir=tenant destroy`.
+- Expect a clean plan.
+- Record the fault, existing VM status and new boot result.
+- Review the plan before confirming removal of the Terraform VM.
+
+```bash
+terraform -chdir=tenant destroy
+```
 
 **Observed result** — pending.

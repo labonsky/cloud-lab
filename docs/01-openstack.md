@@ -1,10 +1,10 @@
 # 1 · Boot Debian in OpenStack
 
-Launch one instance from Horizon. Everything runs on your Debian 13 host. Only the browser and the SSH tunnel run on your workstation.
+Launch `first-vm` in Horizon and verify Debian boots.
 
 ## Prepare the host
 
-Connect over Tailscale SSH. In Zellij, run `bash`. Install these packages on the host.
+- Connect over Tailscale SSH and run `bash` in Zellij.
 
 ```bash
 sudo apt update
@@ -13,14 +13,17 @@ sudo apt install qemu-system-x86 qemu-utils ovmf libvirt-daemon-system libvirt-c
 sudo usermod -aG libvirt "$USER"
 ```
 
-Reconnect and start a fresh Zellij session to pick up the group. In Bash, run `cd ~/projects/cloud-lab`. SSH from the host to the guests needs its own key.
+- Reconnect in a fresh Zellij session for `libvirt` membership.
+- In Bash, prepare SSH and run the [host checks](../host/lab.sh).
 
 ```bash
+cd ~/projects/cloud-lab
 [ -f ~/.ssh/id_ed25519.pub ] || ssh-keygen -t ed25519
 host/lab.sh check
 ```
 
-Resolve any `FAIL` first. For nested KVM, check the BIOS virtualization setting and `/sys/module/kvm_amd/parameters/nested`.
+- Resolve every `FAIL` before deployment.
+- For nested KVM, check virtualization in UEFI and `/sys/module/kvm_amd/parameters/nested`.
 
 ## Deploy
 
@@ -28,31 +31,51 @@ Resolve any `FAIL` first. For nested KVM, check the BIOS virtualization setting 
 sudo host/lab.sh create cloud01
 ```
 
-Run the next command **without sudo**. It retries the SSH connection while the guest starts. Accept the new guest's SSH host key on first connection.
+- Run [the installer](../host/openstack.sh) **without sudo**. It retries SSH during startup.
+- Accept the new guest’s SSH host key on first connection.
 
 ```bash
 host/openstack.sh
 ```
 
-[The script](../host/openstack.sh) waits for cloud-init, checks nested KVM and runs [Kolla-Ansible](https://docs.openstack.org/kolla-ansible/2026.1/user/quickstart.html) inside `cloud01`. It installs the OpenStack CLI on the host and prepares the image, flavor and network. If setup stops, fix the reported error and rerun `host/openstack.sh`. Keep the existing VM.
+- `cloud01` — the script checks cloud-init and KVM before running [Kolla-Ansible](https://docs.openstack.org/kolla-ansible/2026.1/user/quickstart.html).
+- Host — it prepares the CLI, image, flavor and network.
 
 ## Open Horizon
 
-On your workstation, replace `USER` with your Debian login and `HOST` with the Tailscale name of your Debian host. Leave this tunnel open.
+- Keep this tunnel open on your workstation. Use your Debian login and Tailscale hostname.
 
 ```bash
 ssh -N -L 8080:10.77.0.20:80 USER@HOST
 ```
 
-1. Open [Horizon](http://127.0.0.1:8080/). Use `admin`, domain `Default` if prompted, and the `kolla-admin` password from `private/clouds.yaml` on the host.
-2. Select the admin project. Open **Project → Compute → Instances → Launch Instance**.
-3. Name it `first-vm`, select the `debian-13` image and turn off **Create New Volume** if shown.
-4. Choose `lab.small` and `first-net`. Launch and open the instance's **Log** tab.
+1. Open [Horizon](http://127.0.0.1:8080/). Use `admin`, domain `Default` if prompted, and the `kolla-admin` password from the host’s `private/clouds.yaml`.
+2. Select the admin project and open **Project → Compute → Instances → Launch Instance**.
+3. Name the instance `first-vm` and select `debian-13`. Disable **Create New Volume** if shown.
+4. Choose `lab.small` and `first-net`, then launch.
 
 ## Verify
 
-Look for Debian's login prompt or cloud-init completion. Keep the image, flavor and network for [project 2](02-operations.md). You can delete `first-vm` in Horizon.
+- Check **Log** for Debian’s login prompt or cloud-init completion.
+- Keep the image, flavor and network for [project 2](02-operations.md). You may delete `first-vm`.
 
-If the precheck reports an unsynchronized clock, check `timedatectl` inside `cloud01` and retry after sync. If the dashboard is unreachable, run `curl -I http://10.77.0.20/` on the host to check the tunnel's destination. For a failed launch, inspect the instance's **Overview** tab.
+## Recovery
+
+- **After first boot** — fix deployment errors and rerun `host/openstack.sh` on the same VM.
+- **Clock out of sync** — check `timedatectl` inside `cloud01` and retry after sync.
+- **Horizon unreachable** — run `curl -I http://10.77.0.20/` on the host.
+- **Instance launch failed** — inspect the instance’s **Overview** tab.
+
+### Only for “First boot failed”
+
+- Inspect `cloud-init status --long` on `cloud01` and fix the cause.
+- **Rebuilding deletes the VM disk.** Save needed data first.
+- From the repo root on the host, rebuild and retry.
+
+```bash
+sudo host/lab.sh rebuild cloud01 &&
+  ssh-keygen -R 10.77.0.11 &&
+  host/openstack.sh
+```
 
 **Observed result** — pending.
