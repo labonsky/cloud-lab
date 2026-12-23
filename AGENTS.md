@@ -12,6 +12,11 @@ The goal is to learn by deploying, operating and troubleshooting a working cloud
 - Add a test only for a bug that really happened.
 - If asked for a review, report only functional bugs, data-loss risks and incorrect instructions. "Nothing to fix" is a good answer.
 
+## Documentation
+
+- Keep lab guides short. Prefer bullets with one action or point per bullet.
+- Use copyable command blocks. Keep essential checks and rollback steps. Cut repetition.
+
 ## Safety
 
 - Check which machine you are on. Touch only the lab host and its lab VMs, never the NAS, router, switch or VPS.
