@@ -5,7 +5,7 @@
 - Use KVM and libvirt on one Debian 13 host.
 - Start with [Project 1](docs/01-openstack.md). Create each VM only when needed.
 - Run host commands in Bash from `~/projects/cloud-lab`.
-- **Status** — host virtualization checks pending. No projects deployed yet.
+- **Status** — host checks passed. `cloud01` booted with UEFI. OpenStack deployment pending.
 
 ## Projects
 

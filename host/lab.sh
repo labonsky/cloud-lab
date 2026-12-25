@@ -160,7 +160,7 @@ install_vm() { # EXTRA VIRT-INSTALL OPTIONS...
 }
 
 create() (
-  local key tmp nics
+  local key tmp options
   if exists; then die "$name already exists"; fi
   if [ -e "$disk" ]; then
     die "$disk is left over from an earlier VM. Remove it with: sudo host/lab.sh delete $name"
@@ -184,9 +184,13 @@ create() (
   network_config > "$tmp/network-config"
   printf 'instance-id: %s-%s\nlocal-hostname: %s\n' "$name" "$(date +%s)" "$name" > "$tmp/meta-data"
   cloud-localds --network-config="$tmp/network-config" "$seed" "$tmp/user-data" "$tmp/meta-data"
-  nics=(--network "network=lab-mgmt,model=virtio,mac=$mac:00")
-  if [ "$name" = cloud01 ]; then nics+=(--network "network=lab-provider,model=virtio,mac=$mac:01"); fi
-  install_vm --import --noautoconsole --disk "path=$seed,device=cdrom" "${nics[@]}"
+  options=(--network "network=lab-mgmt,model=virtio,mac=$mac:00")
+  if [ "$name" = cloud01 ]; then
+    # Legacy BIOS reset repeatedly after GRUB on this host.
+    options+=(--boot "firmware=efi,firmware.feature0.name=secure-boot,firmware.feature0.enabled=no"
+              --network "network=lab-provider,model=virtio,mac=$mac:01")
+  fi
+  install_vm --import --noautoconsole --disk "path=$seed,device=cdrom" "${options[@]}"
   echo "When it has booted: ssh lab@$address"
   echo "After a rebuild, clear the old host key first: ssh-keygen -R $address"
 )

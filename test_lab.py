@@ -162,6 +162,13 @@ esac""")
         for line in installs:
             self.assertIn(f"--metadata description={MARK}", line)
 
+    def test_cloud01_uses_uefi_without_secure_boot(self):
+        self.tool("virsh")
+        result = self.lab("create", "cloud01")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        install = next(line for line in self.log.read_text().splitlines() if line.startswith("virt-install"))
+        self.assertIn("--boot firmware=efi,firmware.feature0.name=secure-boot,firmware.feature0.enabled=no", install)
+
     def test_cached_image_and_checksum(self):
         self.tool("virsh")
         self.base.write_bytes(b"")

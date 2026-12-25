@@ -4,22 +4,12 @@ Launch `first-vm` in Horizon and verify Debian boots.
 
 ## Prepare the host
 
-- Connect over Tailscale SSH and run `bash` in Zellij.
+- [Bootstrap](https://github.com/labonsky/bootstrap-cloud-lab) installs KVM, libvirt and OVMF and prepares the guest SSH key.
+- Reconnect over Tailscale SSH in a fresh Zellij session for `libvirt` membership.
 
-```bash
-sudo apt update
-sudo apt install qemu-system-x86 qemu-utils ovmf libvirt-daemon-system libvirt-clients \
-  virtinst cloud-image-utils curl git openssh-client python3-venv
-sudo usermod -aG libvirt "$USER"
-```
-
-- Reconnect in a fresh Zellij session for `libvirt` membership.
-- In Bash, prepare SSH and run the [host checks](../host/lab.sh).
-
-```bash
+```fish
 cd ~/projects/cloud-lab
-[ -f ~/.ssh/id_ed25519.pub ] || ssh-keygen -t ed25519
-host/lab.sh check
+and bash host/lab.sh check
 ```
 
 - Resolve every `FAIL` before deployment.
@@ -78,4 +68,8 @@ sudo host/lab.sh rebuild cloud01 &&
   host/openstack.sh
 ```
 
-**Observed result** — pending.
+## Verified on the lab
+
+- Legacy BIOS repeatedly reset after GRUB. A one-time UEFI boot with guest Secure Boot disabled brought up the same `cloud01` disk.
+- SSH worked at `10.77.0.11`, cloud-init finished without errors and nested KVM was enabled.
+- New `cloud01` deployments request this firmware. Persistent boot and `first-vm` verification are pending.
