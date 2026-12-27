@@ -88,3 +88,6 @@ terraform -chdir=tenant destroy
 
 - Before maintenance, Nova scheduler, conductor and compute were enabled and up. The Horizon instance was ACTIVE.
 - Terraform 1.17.3 ran on the Debian host (linux_amd64).
+- Terraform validation passed with OpenStack provider 3.6.0. The plan and apply agreed on one addition, zero changes and zero deletions.
+- `debian13-test` was ACTIVE and printed `LAB_DEBIAN_READY`. The check took 1.6 seconds from invocation.
+- The running domain in `nova_libvirt` showed `type='kvm'`, confirming nested KVM.
