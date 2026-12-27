@@ -81,7 +81,7 @@ terraform -chdir=tenant plan
 - Review the plan before confirming removal of the Terraform VM.
 
 ```bash
-terraform -chdir=tenant destroy
+terraform -chdir=tenant destroy && openstack server list
 ```
 
 ## Verified on the lab
@@ -94,3 +94,4 @@ terraform -chdir=tenant destroy
 - With the only compute service disabled and up, both existing instances stayed ACTIVE. `blocked` entered ERROR with `NoValidHost`.
 - After re-enabling scheduling and deleting `blocked`, the service was enabled and up. Both original instances were ACTIVE.
 - Terraform replaced one instance. The new server had a different UUID, passed the Debian boot check and produced a clean follow-up plan.
+- **Project 2 complete.** Terraform destroyed one resource. Only `first-vm` remained, still ACTIVE. Continue with [Project 3](03-ironic.md).
