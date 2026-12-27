@@ -34,6 +34,11 @@ host/openstack.sh
 - `cloud01` — the script checks cloud-init and KVM before running [Kolla-Ansible](https://docs.openstack.org/kolla-ansible/2026.1/user/quickstart.html).
 - Host — it prepares the CLI, image, flavor and network.
 
+## After a cold start
+
+- [Debian 13](https://www.debian.org/releases/trixie/release-notes/issues.en.html) skips `/etc/sysctl.conf` at boot. New deployments use `/etc/sysctl.d/90-kolla.conf`. Pulling this repo alone leaves existing guests unchanged.
+- If the VIP is missing, check `sysctl net.ipv4.ip_nonlocal_bind` and `sudo journalctl -b -u kolla-haproxy-container` on the controller. In the lab, the value reverted to `0` and HAProxy exhausted its retries. Restoring `1` and starting HAProxy let Keepalived assign the VIP again.
+
 ## Open Horizon
 
 - On the physical host, replace `INTERNAL_VIP` with `kolla_internal_vip_address` from `kolla/globals.d/10-base.yml`. Check that TCP port 8080 is free and the tailnet policy permits only intended clients.
