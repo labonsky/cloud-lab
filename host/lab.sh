@@ -194,11 +194,11 @@ create() (
   network_config > "$tmp/network-config"
   printf 'instance-id: %s-%s\nlocal-hostname: %s\n' "$name" "$(date +%s)" "$name" > "$tmp/meta-data"
   cloud-localds --network-config="$tmp/network-config" "$seed" "$tmp/user-data" "$tmp/meta-data"
-  options=(--network "network=lab-mgmt,model=virtio,mac=$mac:00")
+  # Both Debian cloud guests reboot repeatedly with legacy BIOS on this host.
+  options=(--boot "firmware=efi,firmware.feature0.name=secure-boot,firmware.feature0.enabled=no"
+           --network "network=lab-mgmt,model=virtio,mac=$mac:00")
   if [ "$name" = cloud01 ]; then
-    # Legacy BIOS reset repeatedly after GRUB on this host.
-    options+=(--boot "firmware=efi,firmware.feature0.name=secure-boot,firmware.feature0.enabled=no"
-              --network "network=lab-provider,model=virtio,mac=$mac:01")
+    options+=(--network "network=lab-provider,model=virtio,mac=$mac:01")
   fi
   install_vm --import --noautoconsole --disk "path=$seed,device=cdrom" "${options[@]}"
   echo "When it has booted: ssh lab@$address"
