@@ -1,6 +1,8 @@
 ---
 # Project 1. Copy to /etc/kolla/globals.d/ on cloud01.
 kolla_base_distro: "debian"
+# Bootstrap installs the Docker and D-Bus bindings for Debian's Python.
+ansible_python_interpreter: /usr/bin/python3
 network_interface: "mgmt0"
 neutron_external_interface: "prov0"
 kolla_internal_vip_address: "10.77.0.20"
