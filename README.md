@@ -5,7 +5,7 @@
 - Use KVM and libvirt on one Debian 13 host.
 - Start with [Project 1](docs/01-openstack.md). Create each VM only when needed.
 - Run host commands in Bash from `~/projects/cloud-lab`.
-- **Status** — host checks passed. `cloud01` booted with UEFI. OpenStack deployed. Compute registration and the first instance still need verification.
+- **Project 1 complete.** Horizon launched `first-vm` and Debian 13 reached the serial login prompt. Continue with [Project 2](docs/02-operations.md).
 
 ## Projects
 

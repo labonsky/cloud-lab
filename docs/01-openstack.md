@@ -36,13 +36,16 @@ host/openstack.sh
 
 ## Open Horizon
 
-- Keep this tunnel open on your workstation. Replace `USER` and `HOST` with your Debian login and Tailscale hostname. Replace `INTERNAL_VIP` with `kolla_internal_vip_address` from `kolla/globals.d/10-base.yml`.
+- On the physical host, replace `INTERNAL_VIP` with `kolla_internal_vip_address` from `kolla/globals.d/10-base.yml`. Check that TCP port 8080 is free and the tailnet policy permits only intended clients.
 
-```bash
-ssh -N -L 8080:INTERNAL_VIP:80 USER@HOST
+```fish
+sudo tailscale serve status
+sudo tailscale serve --bg --tcp=8080 tcp://INTERNAL_VIP:80
 ```
 
-1. Open [Horizon](http://127.0.0.1:8080/). Use the administrator profile from the local deployment. Keep credentials private.
+- To remove only this forward, run `sudo tailscale serve --tcp=8080 off`.
+
+1. On the workstation, open `http://HOST:8080` using the host’s Tailscale name. Use the administrator profile from the local deployment. Keep credentials private.
 2. Select the admin project and open **Project → Compute → Instances → Launch Instance**.
 3. Name the instance `first-vm` and select `debian-13`. Disable **Create New Volume** if shown.
 4. Choose `lab.small` and `first-net`, then launch.
@@ -78,4 +81,6 @@ sudo host/lab.sh rebuild cloud01 &&
 - New `cloud01` deployments request this firmware. The saved domain definition uses UEFI.
 - Kolla prechecks passed with 106 OK and zero failures. Host modules use Debian Python for Docker and D-Bus. The default container images are for testing only.
 - During a Galaxy HTTP 503 outage, the lab used the collections bundled in Ansible 12.3.0 alongside the installed OpenStack collection. The normal installer still requires Galaxy.
-- After deployment, all 35 containers were running. Docker reported 30 healthy and five without a health status. Confirm `nova-compute` is enabled and up before launching `first-vm`.
+- After deployment, all 35 containers were running. Docker reported 30 healthy and five without a health status.
+- Nova scheduler, conductor and compute were enabled and up. Horizon showed `first-vm` active and running with a fixed IP and no key pair.
+- **Project 1 complete.** The serial log showed the Debian 13 login prompt. Cloud-init completion and SSH access inside `first-vm` remain unverified.
