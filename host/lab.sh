@@ -43,7 +43,17 @@ report() { # DESCRIPTION COMMAND...
 is_debian_13() { grep -q '^ID=debian' /etc/os-release && grep -q '^VERSION_ID="13"' /etc/os-release; }
 is_nested() { grep -qxE '1|Y' /sys/module/kvm_amd/parameters/nested; }
 has_memory() { [ "$(awk '/MemAvailable/ {print int($2 / 1048576)}' /proc/meminfo)" -ge 70 ]; }
-subnets_free() { ! ip -4 route show | grep -v 'dev virbr-lab' | grep -qE '^10\.7[78]\.0\.'; }
+subnets_free() {
+  local subnet routes
+  for subnet in 10.77.0.0/24 10.78.0.0/24; do
+    # root finds more specific routes, match finds covering routes.
+    routes=$(ip -4 route show root "$subnet") || return 1
+    routes+=$'\n'$(ip -4 route show match "$subnet") || return 1
+    if grep -Ev '^(default |$|10\.77\.0\.0/24 dev virbr-lab( |$))' <<< "$routes" >/dev/null; then
+      return 1
+    fi
+  done
+}
 
 check() {
   local tool
@@ -198,7 +208,11 @@ create() (
 delete() {
   if exists; then
     require_ours
-    virsh destroy "$name" >/dev/null 2>&1 || true
+    local active
+    active=$(virsh list --name) || die "cannot check active VMs"
+    if grep -Fxq -- "$name" <<< "$active"; then
+      virsh destroy "$name" >/dev/null || die "cannot stop $name, keeping its definition and disks"
+    fi
     virsh undefine "$name" --nvram
   fi
   rm -f "${DIR:?}/${name:?}.qcow2" "${DIR:?}/${name:?}-seed.iso"

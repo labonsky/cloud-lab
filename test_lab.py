@@ -26,6 +26,7 @@ class BootTests(unittest.TestCase):
 
     def test_active_without_marker_fails(self):
         self.assertFalse(boot.booted("failed to run: echo LAB_DEBIAN_READY > /dev/console"))
+        self.assertFalse(boot.booted("failed to run: echo LAB_DEBIAN_READY"))
         with self.assertRaises(TimeoutError):
             boot.verify("id", seconds=0.05, run=nova("ACTIVE", "debian13-test login:"))
 
@@ -108,6 +109,18 @@ esac""")
                 (folder / "nested").write_text(value + "\n")
                 self.assertEqual(self.sourced("is_nested").returncode, expected)
 
+    def test_route_check(self):
+        self.tool("ip", "exit 1")
+        self.assertNotEqual(self.sourced("subnets_free").returncode, 0)
+        for route, expected in (("default via 192.168.1.1 dev eth0", 0),
+                                ("10.77.0.0/24 dev virbr-lab", 0),
+                                ("10.77.0.0/24 dev virbr-lab2", 1),
+                                ("10.78.0.10 dev eth0", 1),
+                                ("10.0.0.0/8 dev eth0", 1)):
+            with self.subTest(route=route):
+                self.tool("ip", f'echo "{route}"')
+                self.assertEqual(self.sourced("subnets_free").returncode, expected)
+
     def test_libvirt_unavailable_keeps_disk(self):
         (self.images / "cloud01.qcow2").touch()
         self.tool("virsh", "exit 1")
@@ -144,6 +157,25 @@ esac""")
         result = self.lab("rebuild", "cloud01")
         self.assert_untouched(result)
         self.assertIn("ssh-keygen", result.stderr)
+
+    def test_failed_destroy_keeps_vm_and_disk(self):
+        disk = self.images / "cloud01.qcow2"
+        disk.touch()
+        self.virsh()
+        virsh = self.bin / "virsh"
+        virsh.write_text(virsh.read_text().replace("esac", "  destroy) exit 1 ;;\nesac"))
+        for command in ("delete", "rebuild"):
+            self.assertNotEqual(self.lab(command, "cloud01").returncode, 0)
+            self.assertNotIn("virsh undefine", self.log.read_text())
+            self.assertTrue(disk.exists())
+
+    def test_stopped_vm_needs_no_destroy(self):
+        self.virsh()
+        virsh = self.bin / "virsh"
+        virsh.write_text(virsh.read_text().replace("list) echo cloud01", 'list) if [ "$2" = --all ]; then echo cloud01; fi'))
+        self.assertEqual(self.lab("delete", "cloud01").returncode, 0)
+        self.assertNotIn("virsh destroy", self.log.read_text())
+        self.assertIn("virsh undefine cloud01", self.log.read_text())
 
     def test_own_vm_is_deleted(self):
         (self.images / "cloud01.qcow2").touch()
