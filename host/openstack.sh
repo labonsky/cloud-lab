@@ -46,7 +46,8 @@ cp "$share/ansible/inventory/all-in-one" ~/
 cp 10-base.yml /etc/kolla/globals.d/
 kolla-genpwd
 kolla-ansible bootstrap-servers -i ./all-in-one
-kolla-ansible prechecks -i ./all-in-one
+# The default quay.io/openstack.kolla images are for lab use only.
+kolla-ansible prechecks -i ./all-in-one --use-test-images
 kolla-ansible deploy -i ./all-in-one
 kolla-ansible post-deploy -i ./all-in-one
 GUEST
