@@ -29,7 +29,7 @@
 ## Verify
 
 - Find VM addresses in [host/lab.sh](host/lab.sh).
-- Open the [Horizon tunnel](docs/01-openstack.md#open-horizon) on your workstation.
+- Configure the [Horizon forward](docs/01-openstack.md#open-horizon) on the host. Open Horizon on the workstation.
 - Record verified results on each project page. Keep secrets and raw output out of Git.
 - Run `python3 -m unittest` after code changes.
 

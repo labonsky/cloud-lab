@@ -5,19 +5,19 @@ Launch `first-vm` in Horizon and verify Debian boots.
 ## Prepare the host
 
 - [Bootstrap](https://github.com/labonsky/bootstrap-cloud-lab) installs KVM, libvirt and OVMF and prepares the guest SSH key.
-- Reconnect over Tailscale SSH in a fresh Zellij session for `libvirt` membership.
+- Reconnect over Tailscale SSH in a fresh Zellij session for `libvirt` membership. If needed, clone the repo with `mkdir -p ~/projects && git clone https://github.com/labonsky/cloud-lab.git ~/projects/cloud-lab`.
 
 ```fish
 cd ~/projects/cloud-lab
 and bash host/lab.sh check
 ```
 
-- Resolve every `FAIL` before deployment.
+- Resolve every `FAIL` before deployment. Enter `bash` from Fish for Bash blocks. Run host commands from the repository root.
 - For nested KVM, check virtualization in UEFI and `/sys/module/kvm_amd/parameters/nested`.
 
 ## Deploy
 
-- The lab already has a running `cloud01`. Skip creation if it exists. Check with `virsh -c qemu:///system list --all`.
+- Check `virsh -c qemu:///system list --all`. Skip creation if `cloud01` exists. If OpenStack is already deployed, skip the installer too. A rerun can restart services.
 - For a stopped guest, run `virsh -c qemu:///system start cloud01`. Only create the VM if absent.
 
 ```bash
@@ -45,7 +45,7 @@ sudo tailscale serve --bg --tcp=8080 tcp://INTERNAL_VIP:80
 
 - To remove only this forward, run `sudo tailscale serve --tcp=8080 off`.
 
-1. On the workstation, open `http://HOST:8080` using the host’s Tailscale name. Use the administrator profile from the local deployment. Keep credentials private.
+1. On the workstation, open `http://HOST:8080` using the host’s Tailscale name. Read the `kolla-admin` credentials privately in `private/clouds.yaml`. Keep them out of terminal output and Git.
 2. Select the admin project and open **Project → Compute → Instances → Launch Instance**.
 3. Name the instance `first-vm` and select `debian-13`. Disable **Create New Volume** if shown.
 4. Choose `lab.small` and `first-net`, then launch.
@@ -53,7 +53,7 @@ sudo tailscale serve --bg --tcp=8080 tcp://INTERNAL_VIP:80
 ## Verify
 
 - Check **Log** for Debian’s login prompt or cloud-init completion.
-- Keep the image, flavor and network for [project 2](02-operations.md). You may delete `first-vm`.
+- Keep the image, flavor and network for [project 2](02-operations.md). Keep `first-vm` for the scheduling exercise and [park and restart](../README.md#park-or-restart-the-lab).
 
 ## Recovery
 
@@ -61,6 +61,21 @@ sudo tailscale serve --bg --tcp=8080 tcp://INTERNAL_VIP:80
 - **Clock out of sync** — check `timedatectl` inside `cloud01` and retry after sync.
 - **Horizon unreachable** — run `curl -I http://INTERNAL_VIP/` on the host.
 - **Instance launch failed** — inspect the instance’s **Overview** tab.
+- **Image check failed** — load the [project CLI](02-operations.md#boot-and-verify). Check `openstack image list --name debian-13`. Resolve API errors first. Wait for an upload in progress. Only for a confirmed abandoned, unused upload, verify its ID, run `openstack image delete IMAGE_ID` and retry setup.
+
+### Galaxy outage
+
+- For a Galaxy 503 during `install-deps`, retry on the host with `host/openstack.sh --bundled-collections`. This still needs PyPI and OpenDev. It installs the Ansible 12.3.0 collections separately and gets OpenStack’s Kolla collection from the release requirements.
+- The installer sets the search path for this run. In a new Bash session on `cloud01`, restore it before running Kolla manually.
+
+```bash
+cd ~ && source ~/kolla/bin/activate
+export ANSIBLE_COLLECTIONS_PATH="$HOME/kolla-collections:$HOME/.ansible/collections:/usr/share/ansible/collections"
+ansible-config dump | grep COLLECTIONS_PATH
+ansible-doc -t filter ansible.utils.ipaddr
+```
+
+- When Galaxy recovers, use the normal installer for the next planned deployment. In a manual shell, `unset ANSIBLE_COLLECTIONS_PATH` to return to default discovery.
 
 ### Only for “First boot failed”
 
@@ -80,7 +95,7 @@ sudo host/lab.sh rebuild cloud01 &&
 - SSH worked, cloud-init finished without errors and nested KVM was enabled.
 - New `cloud01` deployments request this firmware. The saved domain definition uses UEFI.
 - Kolla prechecks passed with 106 OK and zero failures. Host modules use Debian Python for Docker and D-Bus. The default container images are for testing only.
-- During a Galaxy HTTP 503 outage, the lab used the collections bundled in Ansible 12.3.0 alongside the installed OpenStack collection. The normal installer still requires Galaxy.
+- During a Galaxy HTTP 503 outage, the lab used the collections bundled in Ansible 12.3.0 alongside the installed OpenStack collection. The new installer flag was tested offline.
 - After deployment, all 35 containers were running. Docker reported 30 healthy and five without a health status.
 - Nova scheduler, conductor and compute were enabled and up. Horizon showed `first-vm` active and running with a fixed IP and no key pair.
 - **Project 1 complete.** The serial log showed the Debian 13 login prompt. Cloud-init completion and SSH access inside `first-vm` remain unverified.

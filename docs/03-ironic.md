@@ -3,18 +3,28 @@
 **Complete.** Ironic provisioned Debian through Redfish and PXE. SSH confirmed Debian 13.8, completed cloud-init, two CPUs, about 4 GiB RAM and a 20 GiB disk. Releasing the test instance returned the node to `available`. The original Horizon instance stayed ACTIVE.
 
 - Use the existing [OpenStack deployment](01-openstack.md). From Fish, enter `bash` in the repository root. Keep the host shell open.
-- These are first-run steps. On a repeat, reuse existing guests, networks, images and registrations. For an available node, restore the bridge address, emulator and CLI environment, then skip to [scheduling](#check-scheduling).
+- Reuse existing resources. If `cloud01` is shut off, run `virsh -c qemu:///system start cloud01` and wait for OpenStack to recover.
+- **Repeat run** — load the host variables below. Skip Ironic installation. Restore the [bridge](#connect-the-provisioning-network), [emulator](#restrict-redfish-to-the-test-guest) and [CLI](#select-the-right-scope). Check the existing node before [scheduling](#check-scheduling).
 - Keep credentials, emulator files and logs in the ignored `private/` directory. Stop at failed checks. A timeout ends local waiting and may leave the cloud operation running.
 
-## Enable Ironic
+## Load the host variables
 
-On the host, read the management addresses from the existing setup. For `net`, enter the first three octets of the second /24 in `subnets_free` in [host/lab.sh](../host/lab.sh), without a trailing dot.
+Read the controller and provider network from [host/lab.sh](../host/lab.sh) and the emulator address from the management bridge.
 
 ```bash
 export LIBVIRT_DEFAULT_URI=qemu:///system
+set -o pipefail
 cloud=$(source host/lab.sh && spec cloud01 && echo "lab@$address")
 bmc=$(ip -4 -o addr show dev virbr-lab | awk '{split($4,a,"/"); print a[1]; exit}')
-read -rp 'Provider prefix (three octets) ' net
+net=$(source host/lab.sh && echo "$PROVIDER_PREFIX")
+printf 'Controller %s, BMC %s, provider %s.0/24\n' "${cloud:?}" "${bmc:?}" "${net:?}"
+```
+
+## Enable Ironic
+
+On the host, proceed only after checking the variables against the lab configuration.
+
+```bash
 scp kolla/globals.d/20-ironic.yml "$cloud:" && ssh "$cloud"
 ```
 
@@ -32,12 +42,14 @@ mkdir -p /etc/kolla/config/ironic
     curl -fsSLO --max-time 600 "$url/$file"
     curl -fsSLO --max-time 600 "$url/$file.sha256"
     sha256sum -c "$file.sha256"
-    mv "$file" "ironic-agent.$ext"
+  done
+  for ext in kernel initramfs; do
+    mv "ipa-debian-stable-2026.1.$ext" "ironic-agent.$ext"
   done
 )
 ```
 
-If Ansible cannot find `ansible.utils.ipaddr`, check `ansible-config dump | grep COLLECTIONS_PATH`. The bundled collections were outside the default path. Repeat the export in new controller shells. Use the test image flag only for prechecks.
+If Ansible cannot find `ansible.utils.ipaddr`, check `ansible-config dump | grep COLLECTIONS_PATH`. The bundled collections were outside the default path. In a new controller shell repeat `source ~/kolla/bin/activate && cd ~` and the export. Use the test image flag only for prechecks.
 
 ```bash
 export ANSIBLE_COLLECTIONS_PATH="$HOME/kolla-collections:$HOME/.ansible/collections:/usr/share/ansible/collections"
@@ -50,24 +62,24 @@ Before deployment, removing the staged override cancels the change. Deploy only 
 ```bash
 kolla-ansible deploy -i ./all-in-one &&
   sudo docker ps -a --format '{{.Names}} {{.Status}}' | grep -E 'ironic|nova_compute'
-sudo docker exec openvswitch_vswitchd ovs-vsctl list-ports br-ex
-exit
 ```
 
 ## Connect the provisioning network
 
-Confirm `prov0` is a port on `br-ex`. Put the provider address on the bridge. Keep the default route on management. The bridge can show `UNKNOWN` with a valid connected route.
+After deployment, `exit` back to the host. Check `prov0` belongs to `br-ex` before assigning the provider address. Keep the default route on management. The bridge can show `UNKNOWN` with a valid connected route.
 
 ```bash
-ssh "$cloud" "sudo ip link set br-ex up &&
-  sudo ip address replace $net.1/24 dev br-ex && ip route"
+[[ $net =~ ^[0-9]{1,3}(\.[0-9]{1,3}){2}$ ]] &&
+  ssh "$cloud" 'sudo docker exec openvswitch_vswitchd ovs-vsctl port-to-br prov0' | grep -Fx br-ex &&
+  ssh "$cloud" "sudo ip link set br-ex up &&
+    sudo ip address replace $net.1/24 dev br-ex && ip route"
 ```
 
 Reapply after a reboot or bridge recreation. To undo, remove that address with `sudo ip address del PROVIDER_GATEWAY/24 dev br-ex` on the controller and restore the previous link state.
 
 ## Restrict Redfish to the test guest
 
-On the host, create the empty VM only once. Leave it off. Ironic controls power.
+On the host, create the empty VM and emulator environment only once. Leave the guest off. Ironic controls power.
 
 ```bash
 sudo apt install python3-libvirt
@@ -77,24 +89,35 @@ python3 -m venv --system-site-packages .venv-bmc
 ```
 
 - The emulator has no authentication. Bind only to the lab management address and allow only the target libvirt UUID. Anyone who can reach the listener can control that target. A trailing space in that string produced an empty Systems collection.
-- Run one emulator. Keep this shell open through release. If a copy is already listening, verify it before starting another.
+- Run one emulator. Keep this shell open through release. Check `ss -ltnp 'sport = :8000'` first. If one is running, load the UUID and MAC and skip the launch.
 
 ```bash
 uuid=$(virsh domuuid bm01 | tr -d '[:space:]')
 mac=$(virsh domiflist bm01 | awk '$3=="lab-provider" {print $5}')
-printf "SUSHY_EMULATOR_ALLOWED_INSTANCES = ['%s']\n" "$uuid" > private/sushy.conf
-.venv-bmc/bin/sushy-emulator --config "$PWD/private/sushy.conf" \
-  --interface "${bmc:?missing management address}" --port 8000 --libvirt-uri qemu:///system \
-  >private/sushy.log 2>&1 &
-emulator=$!
+printf '%s %s\n' "${uuid:?missing bm01 UUID}" "${mac:?missing provider MAC}"
+```
+
+```bash
+if printf "SUSHY_EMULATOR_ALLOWED_INSTANCES = ['%s']\n" "${uuid:?}" > private/sushy.conf; then
+  .venv-bmc/bin/sushy-emulator --config "$PWD/private/sushy.conf" \
+    --interface "${bmc:?missing management address}" --port 8000 --libvirt-uri qemu:///system \
+    >private/sushy.log 2>&1 &
+  emulator=$!
+fi
 ```
 
 Verify from the controller. Require exactly one member matching `$uuid`. Confirm power off, UEFI and PXE before enrolment. If the list is empty, check the UUID and restart the emulator after correcting the file.
 
 ```bash
 systems="http://$bmc:8000/redfish/v1/Systems"
-ssh "$cloud" "curl -fsS --max-time 10 $systems" | python3 -m json.tool
-ssh "$cloud" "curl -fsS --max-time 10 $systems/$uuid" | python3 -m json.tool
+ssh "$cloud" "curl -fsS --retry 3 --retry-connrefused --max-time 10 $systems" |
+  python3 -c '
+import json, sys
+members = json.load(sys.stdin)["Members"]
+if [m["@odata.id"].rstrip("/") for m in members] != ["/redfish/v1/Systems/" + sys.argv[1]]:
+    sys.exit("Unexpected Redfish systems. Check the allowlist.")
+' "${uuid:?}" &&
+  ssh "$cloud" "curl -fsS --max-time 10 $systems/$uuid" | python3 -m json.tool
 ```
 
 ## Select the right scope
@@ -102,6 +125,7 @@ ssh "$cloud" "curl -fsS --max-time 10 $systems/$uuid" | python3 -m json.tool
 ```bash
 source .venv/bin/activate
 export OS_CLIENT_CONFIG_FILE="$PWD/private/clouds.yaml" OS_CLOUD=kolla-admin
+# Install only once.
 pip install python-ironicclient -c https://releases.openstack.org/constraints/upper/2026.1
 bm() { openstack --os-cloud kolla-admin-system baremetal "$@"; }
 openstack endpoint list --service baremetal
@@ -147,7 +171,7 @@ bm port list --node "$node"
 bm node validate "$node"
 ```
 
-**Cleaning can erase disks.** Verify the target, MAC, power and management checks before allowing `enroll → manageable → available`. Use only the disposable disk.
+**Cleaning can erase disks.** Verify the target, MAC, power and management checks before allowing `enroll → manageable → available`. Use only the disposable disk. Nova supplies instance image details at deploy time. A [validation failure](https://docs.openstack.org/ironic/2026.1/install/enrollment.html) solely for missing instance image data can occur before a request.
 
 ```bash
 bm node manage "$node" --wait 600 &&
@@ -159,9 +183,17 @@ bm node show "$node" -c provision_state -c maintenance -c last_error
 
 The first scheduling request failed with `NoValidHost`. Both compute services were up. The scheduler reported zero Placement candidates. A later check showed one free `CUSTOM_LAB` unit and one candidate. A replacement succeeded with the same flavor. The earlier cause remains unconfirmed.
 
+Require `available`, maintenance off and no assigned instance. If recovering an existing request, match its Nova ID to `instance_uuid` and [resume verification](#deploy-and-verify-debian) instead of creating another.
+
 ```bash
+bm node show bm01 -c provision_state -c maintenance -c maintenance_reason -c fault -c instance_uuid -c last_error
 openstack compute service list --service nova-compute
 openstack hypervisor list
+```
+
+Stopping the emulator can trigger [automatic maintenance](https://docs.openstack.org/ironic/2026.1/admin/power-sync.html#power-fault-and-recovery). For a `power failure` fault, restore Redfish access and recheck after power sync. Investigate other reasons separately.
+
+```bash
 NODE_ID=$(bm node show bm01 -f value -c uuid)
 export NODE_ID
 python - <<'PY'
@@ -171,17 +203,23 @@ session = openstack.connect(cloud="kolla-admin").session
 url = session.get_endpoint(service_type="placement").rstrip("/")
 node = os.environ["NODE_ID"]
 paths = [f"/resource_providers/{node}/{key}" for key in ("inventories", "usages", "traits")]
-for path in paths + ["/allocation_candidates?resources=CUSTOM_LAB:1"]:
+def placement(path):
     result = session.get(url + path, headers={"OpenStack-API-Version": "placement 1.17"}, timeout=15)
-    print(path, result.json())
+    return result.json()
+for path in paths:
+    print(path, placement(path))
+requests = placement("/allocation_candidates?resources=CUSTOM_LAB:1")["allocation_requests"]
+if not any(node in request["allocations"] for request in requests):
+    raise SystemExit("No matching allocation candidate. Stop before boot.")
+print("Matching CUSTOM_LAB candidate found")
 PY
 ```
 
-This SDK check works without the resource provider CLI. Require the node in `allocation_requests` before boot. This tests the custom resource alone. Nova can add constraints.
+This SDK check works without the resource provider CLI. If no candidate matches, check inventory, usage and compute health, then rerun the check. This tests the custom resource alone. Nova can add constraints.
 
 ## Deploy and verify Debian
 
-Create the test flavor and key only once. The flavor requests a whole node and zero standard VM resources.
+Check `openstack server list`, `openstack flavor list` and `openstack keypair list`. Create only missing test resources. The flavor requests a whole node and zero standard VM resources.
 
 ```bash
 openstack flavor create lab.metal --vcpus 2 --ram 4096 --disk 19 \
@@ -194,8 +232,13 @@ Request only the server ID to avoid printing generated credentials. Use the same
 
 ```bash
 server=$(openstack server create metal-1 --flavor lab.metal --image debian-13 \
-  --network baremetal --key-name lab --use-config-drive -f value -c id)
-echo "$server"
+  --network baremetal --key-name lab --use-config-drive -f value -c id) &&
+  echo "${server:?missing server ID}"
+```
+
+After reconnecting, restore the host variables, emulator and CLI as above. Set `server` to the verified test UUID from `openstack server list`.
+
+```bash
 openstack server show "$server" -c status -c addresses
 bm node show bm01 -c provision_state -c instance_uuid -c last_error
 ```
@@ -205,8 +248,8 @@ bm node show bm01 -c provision_state -c instance_uuid -c last_error
 - Require Nova `ACTIVE`, Ironic `active` and matching instance UUIDs. Replace `ADDRESS` with the assigned IP. Confirm Debian, disk layout and cloud-init through the controller.
 
 ```bash
-timeout 60s ssh -J "$cloud" debian@ADDRESS \
-  'hostname; cat /etc/os-release; nproc; free -h; lsblk; cloud-init status'
+timeout 300s ssh -o ConnectionAttempts=12 -o ConnectTimeout=5 -J "$cloud" debian@ADDRESS \
+  'hostname; cat /etc/os-release; nproc; free -h; lsblk; timeout 180s cloud-init status --wait'
 ```
 
 ## Release the test instance
@@ -221,5 +264,5 @@ openstack server list
 ```
 
 - Wait for `available` before stopping the emulator. Delete only the test resources you created with `openstack flavor delete lab.metal` and `openstack keypair delete lab`. Keep the shared network and IPA images for reuse.
-- Stop the emulator with `kill "$emulator"` in the original shell after confirming its job with `jobs -l`. Restart it before using the node again.
+- Stop the emulator with `kill "$emulator"` in the original shell after confirming its job with `jobs -l`. If that shell is gone, verify the listener PID with `ss -ltnp 'sport = :8000'` and `ps -fp PID` before stopping that process. Restart it before reusing the node.
 - Optional retirement from `available` requires a running emulator. Run `bm node manage bm01 --wait 600 && bm node delete bm01` before stopping it. Only then use `sudo host/lab.sh delete bm01` to remove the VM and its disk.

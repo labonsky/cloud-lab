@@ -52,7 +52,8 @@ class HostScriptTests(unittest.TestCase):
             folder.mkdir()
         self.log = self.root / "log"
         self.log.touch()
-        self.key.write_text("ssh-ed25519 AAAA me@host\n")
+        subprocess.run(["ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-f",
+                        str(self.key.with_suffix(""))], check=True)
         self.base = self.images / "debian-13-generic-amd64.qcow2"
         self.base.write_bytes(b"image")
         shutil.copytree(ROOT / "host", self.root / "host")
@@ -158,6 +159,39 @@ esac""")
         self.assert_untouched(result)
         self.assertIn("ssh-keygen", result.stderr)
 
+    def test_bad_key_or_missing_template_prevents_rebuild(self):
+        (self.images / "cloud01.qcow2").touch()
+        self.virsh()
+        valid = self.key.read_text()
+        self.key.write_text("ssh-ed25519 broken\n")
+        self.assert_untouched(self.lab("rebuild", "cloud01"))
+        self.key.write_text(valid)
+        (self.root / "host/user-data.yaml").unlink()
+        self.assert_untouched(self.lab("rebuild", "cloud01"))
+
+    def test_live_foreign_disk_prevents_delete(self):
+        (self.images / "cloud01.qcow2").touch()
+        self.virsh()
+        tool = self.bin / "virsh"
+        tool.write_text(tool.read_text().replace("domblklist)", """domblklist)
+    if [[ $* != *--inactive* ]]; then
+      printf 'header\\n----\\n file disk vdb /foreign\\n'
+      exit
+    fi"""))
+        self.assert_untouched(self.lab("delete", "cloud01"))
+
+    def test_network_failure_prevents_rebuild(self):
+        (self.images / "cloud01.qcow2").touch()
+        self.virsh()
+        tool = self.bin / "virsh"
+        tool.write_text(tool.read_text().replace("esac", "  net-start) exit 1 ;;\nesac"))
+        self.assert_untouched(self.lab("rebuild", "cloud01"))
+
+    def test_failed_network_listing_cannot_redefine_networks(self):
+        self.tool("virsh", 'if [[ $1 == net-list ]]; then exit 1; fi')
+        self.assertNotEqual(self.lab("create", "cloud01").returncode, 0)
+        self.assertNotIn("virsh net-define", self.log.read_text())
+
     def test_failed_destroy_keeps_vm_and_disk(self):
         disk = self.images / "cloud01.qcow2"
         disk.touch()
@@ -224,8 +258,9 @@ fi""")
     def test_seed_cleanup_after_failure(self):
         self.tool("virsh")
         self.tool("cloud-localds", "exit 1")
-        self.key.write_text('ssh-ed25519 AAAA name "with quotes"')
-        self.assertEqual(self.sourced("ssh_key").stdout.strip(), "ssh-ed25519 AAAA")
+        key = " ".join(self.key.read_text().split()[:2])
+        self.key.write_text(key + ' name "with quotes"')
+        self.assertEqual(self.sourced("ssh_key").stdout.strip(), key)
         tmp = self.root / "tmp"
         tmp.mkdir()
         self.assertNotEqual(self.bash("host/lab.sh", "create", "cloud01", TMPDIR=str(tmp)).returncode, 0)
@@ -246,11 +281,12 @@ fi""")
             script = script.replace(old, new)
         (self.root / "host/openstack.sh").write_text(script)
         self.tool("ssh", """
-if [ "$2" = "bash -se" ]; then
+if [[ $2 == "bash -se"* ]]; then
   bash -n || exit 1
   exit "${DEPLOY_RC:-0}"
 fi
 echo 'clouds: {}'
+exit "${PROFILE_RC:-0}"
 """)
         self.tool("scp")
         self.tool("python3", "mkdir -p .venv/bin && touch .venv/bin/activate")
@@ -261,7 +297,7 @@ case "$2" in
   list) [ "$1" != "${FAIL_LIST:-}" ] || exit 1
         if [ -f "$1" ]; then cat "$1"; fi ;;
   create) echo "$3" > "$1" ;;
-  show) echo "${IMAGE_STATUS:-active}" ;;
+  show) echo "${IMAGE_STATUS:-active}"; exit "${SHOW_RC:-0}" ;;
 esac
 """)
 
@@ -285,7 +321,35 @@ esac
         self.mock_deploy()
         result = self.bash("host/openstack.sh", IMAGE_STATUS="queued")
         self.assertNotEqual(result.returncode, 0)
-        self.assertIn("openstack image delete debian-13", result.stderr)
+        self.assertIn("queued", result.stderr)
+
+    def test_failed_image_query_does_not_suggest_deletion(self):
+        self.mock_deploy()
+        result = self.bash("host/openstack.sh", SHOW_RC="1")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertNotIn("image delete", result.stderr)
+
+    def test_interrupted_profile_transfer_keeps_old_credentials(self):
+        self.mock_deploy()
+        profile = self.root / "private/clouds.yaml"
+        profile.parent.mkdir()
+        profile.write_text("original")
+        self.assertNotEqual(self.bash("host/openstack.sh", PROFILE_RC="1").returncode, 0)
+        self.assertEqual(profile.read_text(), "original")
+        self.assertEqual(list(profile.parent.iterdir()), [profile])
+
+    def test_galaxy_outage_uses_bundled_collections_only_on_request(self):
+        script = (ROOT / "host/openstack.sh").read_text()
+        deps = script.split("share=~/kolla/share/kolla-ansible\n")[1].split("# Reuse credentials")[0]
+        self.tool("kolla-ansible", "exit 9")
+        self.tool("ansible-galaxy")
+        self.tool("pip")
+        self.tool("ansible-doc", '[[ $ANSIBLE_COLLECTIONS_PATH == "$HOME/kolla-collections:"* ]]')
+        self.assertEqual(self.bash("-ec", deps).returncode, 9)
+        fallback = self.bash("-ec", deps, "bash", "--bundled-collections")
+        self.assertEqual(fallback.returncode, 0, fallback.stderr)
+        self.assertIn("ansible==12.3.0", self.log.read_text())
+        self.assertIn("ansible-galaxy collection install --no-deps", self.log.read_text())
 
     def test_first_boot_warnings_do_not_stop_setup(self):
         script = (ROOT / "host/openstack.sh").read_text()
@@ -295,7 +359,8 @@ esac
         self.tool("hostname", "echo cloud01")
         self.tool("ip")
         self.tool("sudo", "exit 9")   # Stop at the first install step.
-        for code, continues, message in ((0, True, ""), (2, True, "warnings"), (1, False, "First boot failed")):
+        for code, continues, message in ((0, True, ""), (2, True, "warnings"), (1, False, "First boot failed"),
+                                          (124, False, "Still waiting")):
             with self.subTest(code=code):
                 self.log.write_text("")
                 self.tool("cloud-init", f"exit {code}")
