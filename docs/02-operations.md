@@ -16,6 +16,13 @@ export OS_CLIENT_CONFIG_FILE="$PWD/private/clouds.yaml" OS_CLOUD=kolla-admin
 
 ```bash
 terraform -chdir=tenant init
+terraform -chdir=tenant validate
+terraform -chdir=tenant plan
+```
+
+- For the first deployment, expect one instance to add and no changes or deletions. Stop if the plan differs.
+
+```bash
 terraform -chdir=tenant apply
 server=$(terraform -chdir=tenant output -raw server_id)
 python3 tenant/boot.py "$server"
@@ -77,4 +84,7 @@ terraform -chdir=tenant plan
 terraform -chdir=tenant destroy
 ```
 
-**Observed result** — pending.
+## Verified on the lab
+
+- Before maintenance, Nova scheduler, conductor and compute were enabled and up. The Horizon instance was ACTIVE.
+- Terraform 1.17.3 ran on the Debian host (linux_amd64).
