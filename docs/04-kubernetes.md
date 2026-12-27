@@ -1,23 +1,54 @@
 # 4 · Run a Python API on K3s
 
-## Prepare the VM
+**Complete.** The API returned `v1 → v2 → v1` through one Service. A replacement pod served `v1` on the same ClusterIP. Cleanup removed the test Service and Deployment.
 
-- Complete [project 1 host setup](01-openstack.md#prepare-the-host).
-- On the host, run `sudo host/lab.sh create k8s01`.
-- Connect with `ssh lab@10.77.0.12`. Stay in this VM.
+## Prepare the guest
+
+- Use the [Project 1 host setup](01-openstack.md#prepare-the-host). Run Bash from the repository root. From Fish, enter `bash` first.
+- Check `virsh -c qemu:///system list --all`. Only run `sudo host/lab.sh create k8s01` for a new VM. Reuse an existing installation.
+- Connect to the management address from [host/lab.sh](../host/lab.sh). Stay in the guest for the remaining exercises.
 
 ```bash
-cloud-init status --wait
-curl -sfL https://get.k3s.io -o install-k3s.sh
-sudo INSTALL_K3S_VERSION=v1.37.4+k3s1 sh install-k3s.sh
+guest=$(source host/lab.sh && spec k8s01 && echo "$address")
+ssh -o ConnectionAttempts=30 -o ConnectTimeout=5 "lab@$guest"
+```
+
+### If SSH fails after creation
+
+- A running domain with an unreachable IP can be rebooting. On the host, compare active and saved firmware and look for repeated reboot events.
+
+```bash
+export LIBVIRT_DEFAULT_URI=qemu:///system
+virsh dumpxml k8s01 | grep -E '<os[ >]|<loader|<nvram'
+virsh dumpxml k8s01 --inactive | grep -E '<os[ >]|<loader|<nvram'
+timeout 8s virsh event k8s01 --event reboot --loop
+```
+
+- [Fix #21](https://github.com/labonsky/cloud-lab/pull/21) applies UEFI with Secure Boot disabled to both Debian cloud guests. Only the OpenStack guest gets a second network interface.
+- **Rebuilding deletes the guest disk.** Save needed data first. The disposable VM recovered after `git pull --ff-only` and `sudo host/lab.sh rebuild k8s01`. Only after a confirmed rebuild, remove the old SSH key with `ssh-keygen -R "$guest"` and reconnect.
+
+## Install K3s
+
+- In the guest, wait for cloud-init. Skip the installer if K3s is already installed. Stop on any failure.
+
+```bash
+timeout 240s cloud-init status --wait &&
+  curl -fsSL --max-time 60 https://get.k3s.io -o install-k3s.sh &&
+  sudo timeout 900s env INSTALL_K3S_VERSION=v1.37.4+k3s1 sh install-k3s.sh
 ```
 
 ## Deploy the API
 
-- Keep the same shell for `$url`.
+- Use the same guest Bash session. Check that the node is Ready and the names are free. If either resource exists, stop before creating or deleting anything.
 
 ```bash
-sudo k3s kubectl apply -f - <<'YAML'
+k() { sudo k3s kubectl -n default "$@"; }
+k wait --for=condition=Ready node/k8s01 --timeout=300s
+k get deployment/hello service/hello --ignore-not-found
+```
+
+```bash
+k create -f - <<'YAML'
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -50,52 +81,65 @@ spec:
           readinessProbe:
             httpGet: {path: /, port: 8000}
 YAML
-sudo k3s kubectl rollout status deployment/hello
-sudo k3s kubectl expose deployment hello --port=80 --target-port=8000
-url=http://$(sudo k3s kubectl get service hello -o jsonpath='{.spec.clusterIP}')
-curl -fsS --retry 5 --retry-connrefused "$url"
+k expose deployment hello --port=80 --target-port=8000
 ```
 
-## Update and roll back
+## Test the update and rollback
 
-- Confirm `v1`, then change the response to `v2`.
+- The first HTTP connection was refused. Check the rollout, then retry the **expected response** through the original Service address. A stale response also fails the check.
 
 ```bash
-sudo k3s kubectl set env deployment/hello VERSION=v2
-sudo k3s kubectl rollout status deployment/hello
-curl -fsS --retry 5 --retry-connrefused "$url"
+address() { k get service hello -o jsonpath='{.spec.clusterIP}'; }
+ip=$(address)
+check_api() {
+  k rollout status deployment/hello --timeout=300s || return 1
+  [[ -n $ip && $(address) == "$ip" ]] || return 1
+  for attempt in {1..30}; do
+    if body=$(curl -fsS --max-time 3 "http://$ip") &&
+       [[ $body == "{\"version\":\"$1\"}" ]]; then
+      echo "PASS $ip $body"
+      return 0
+    fi
+    sleep 2
+  done
+  echo "Expected $1 on $ip" >&2
+  return 1
+}
+check_api v1 &&
+  k set env deployment/hello VERSION=v2 &&
+  check_api v2 &&
+  k rollout undo deployment/hello &&
+  check_api v1
 ```
 
-- Confirm `v2`, then roll back to `v1`.
-
-```bash
-sudo k3s kubectl rollout undo deployment/hello
-sudo k3s kubectl rollout status deployment/hello
-curl -fsS --retry 5 --retry-connrefused "$url"
-```
+- If a check fails, inspect `k describe pods -l app=hello` and `k logs deployment/hello`. To reverse the update while still on v2, run `k rollout undo deployment/hello` and check v1 again.
 
 ## Verify pod replacement
 
-```bash
-sudo k3s kubectl get pods -l app=hello
-sudo k3s kubectl delete pod -l app=hello
-sudo k3s kubectl rollout status deployment/hello
-sudo k3s kubectl get pods -l app=hello
-curl -fsS --retry 5 --retry-connrefused "$url"
-```
-
-- Expect `v1`, a new pod name and the same service address. Explain why.
-- For storage practice, check whether a file on a PVC survives pod replacement.
-
-## Troubleshooting
-
-- **Image or readiness errors** — run `sudo k3s kubectl describe pods`.
-- **Python errors** — run `sudo k3s kubectl logs deployment/hello`.
-
-## Remove the API
+- Deleting the single replica can briefly interrupt requests. Check that only the test pod is selected and wait for old replicas to terminate before proceeding.
 
 ```bash
-sudo k3s kubectl delete service/hello deployment/hello
+k get pods -l app=hello
 ```
 
-**Observed result** — pending.
+```bash
+pod() { k get pods -l app=hello -o name; }
+old=$(pod) &&
+  [[ $old == pod/hello-* && $old != *[[:space:]]* ]] &&
+  k delete "$old" --timeout=120s &&
+  check_api v1 &&
+  new=$(pod) &&
+  [[ $new == pod/hello-* && $new != "$old" ]] &&
+  echo "PASS $old replaced by $new on $ip"
+```
+
+- The ReplicaSet restored its desired count. The Service kept its address because it selects ready pods by label. The pod identity changed.
+
+## Remove the test API
+
+- Delete only the resources created above. The final query should print nothing. The K3s VM remains intact.
+
+```bash
+k delete service/hello deployment/hello --timeout=120s &&
+  k get service/hello deployment/hello --ignore-not-found
+```
