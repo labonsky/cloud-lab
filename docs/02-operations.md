@@ -91,3 +91,6 @@ terraform -chdir=tenant destroy
 - Terraform validation passed with OpenStack provider 3.6.0. The plan and apply agreed on one addition, zero changes and zero deletions.
 - `debian13-test` was ACTIVE and printed `LAB_DEBIAN_READY`. The check took 1.6 seconds from invocation.
 - The running domain in `nova_libvirt` showed `type='kvm'`, confirming nested KVM.
+- With the only compute service disabled and up, both existing instances stayed ACTIVE. `blocked` entered ERROR with `NoValidHost`.
+- After re-enabling scheduling and deleting `blocked`, the service was enabled and up. Both original instances were ACTIVE.
+- Terraform replaced one instance. The new server had a different UUID, passed the Debian boot check and produced a clean follow-up plan.
