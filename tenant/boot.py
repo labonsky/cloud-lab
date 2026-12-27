@@ -9,7 +9,7 @@ MARKER = "LAB_DEBIAN_READY"
 
 def booted(console):
     # The serial login prompt can share a line with the marker: "vm login: LAB_DEBIAN_READY"
-    return any(line.strip().endswith(MARKER) for line in console.splitlines())
+    return any(line.strip() in (MARKER, f"debian13-test login: {MARKER}") for line in console.splitlines())
 
 
 def verify(server, seconds=300, run=subprocess.run):
