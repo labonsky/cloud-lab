@@ -316,6 +316,10 @@ esac
 
 
 class RepoTests(unittest.TestCase):
+    def test_lab_prechecks_allow_kolla_test_images(self):
+        script = (ROOT / "host/openstack.sh").read_text()
+        self.assertIn("kolla-ansible prechecks -i ./all-in-one --use-test-images", script.splitlines())
+
     def test_kolla_uses_system_python_for_host_modules(self):
         config = (ROOT / "kolla/globals.d/10-base.yml").read_text()
         self.assertIn("ansible_python_interpreter: /usr/bin/python3", config.splitlines())
