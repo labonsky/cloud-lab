@@ -1,6 +1,8 @@
 ---
 # Project 1. Copy to /etc/kolla/globals.d/ on cloud01.
 kolla_base_distro: "debian"
+# Debian 13 no longer reads /etc/sysctl.conf at boot.
+kolla_sysctl_conf_path: /etc/sysctl.d/90-kolla.conf
 # Bootstrap installs the Docker and D-Bus bindings for Debian's Python.
 ansible_python_interpreter: /usr/bin/python3
 network_interface: "mgmt0"
