@@ -375,6 +375,10 @@ esac
 
 
 class RepoTests(unittest.TestCase):
+    def test_kolla_persists_sysctls_at_boot(self):
+        config = (ROOT / "kolla/globals.d/10-base.yml").read_text()
+        self.assertIn("kolla_sysctl_conf_path: /etc/sysctl.d/90-kolla.conf", config.splitlines())
+
     def test_lab_prechecks_allow_kolla_test_images(self):
         script = (ROOT / "host/openstack.sh").read_text()
         self.assertIn("kolla-ansible prechecks -i ./all-in-one --use-test-images", script.splitlines())
