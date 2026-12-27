@@ -8,7 +8,8 @@ DIR=/var/lib/libvirt/images/cloud-lab
 IMAGE_URL=https://cloud.debian.org/images/cloud/trixie/latest
 IMAGE=debian-13-generic-amd64.qcow2
 MARK="managed-by: cloud-lab"   # Written into each VM's description. See require_ours.
-TOOLS="virsh virt-install qemu-img cloud-localds curl"
+TOOLS="virsh virt-install qemu-img cloud-localds curl ssh-keygen"
+PROVIDER_PREFIX=10.78.0
 export LIBVIRT_DEFAULT_URI=qemu:///system
 
 usage() {
@@ -45,7 +46,7 @@ is_nested() { grep -qxE '1|Y' /sys/module/kvm_amd/parameters/nested; }
 has_memory() { [ "$(awk '/MemAvailable/ {print int($2 / 1048576)}' /proc/meminfo)" -ge 70 ]; }
 subnets_free() {
   local subnet routes
-  for subnet in 10.77.0.0/24 10.78.0.0/24; do
+  for subnet in 10.77.0.0/24 "$PROVIDER_PREFIX.0/24"; do
     # root finds more specific routes, match finds covering routes.
     routes=$(ip -4 route show root "$subnet") || return 1
     routes+=$'\n'$(ip -4 route show match "$subnet") || return 1
@@ -69,11 +70,13 @@ check() {
 }
 
 ssh_key() {
-  local file
+  local file key
   file=$(getent passwd "${SUDO_USER:-$(id -un)}" | cut -d: -f6)/.ssh/id_ed25519.pub
   [ -s "$file" ] || die "no public key at $file. Create one with: ssh-keygen -t ed25519"
   # Ignore the optional comment, which can contain YAML quoting characters.
-  awk 'NR == 1 {if (NF < 2) exit 1; print $1, $2}' "$file" || die "Invalid public key in $file"
+  key=$(awk 'NR != 1 || $1 != "ssh-ed25519" {exit 1} {print $1, $2}' "$file") || die "Invalid public key in $file"
+  ssh-keygen -lf - <<< "$key" >/dev/null || die "Invalid public key in $file"
+  echo "$key"
 }
 
 # Downloads once and then stays fixed, so every rebuild uses the same image.
@@ -83,8 +86,8 @@ base_image() {
     qemu-img info -f qcow2 "$DIR/$IMAGE" >/dev/null || die "Cannot open cached image $DIR/$IMAGE"
     return
   fi
-  curl -fL --output "$DIR/$IMAGE.part" "$IMAGE_URL/$IMAGE"
-  want=$(curl -fsSL "$IMAGE_URL/SHA512SUMS" | awk -v f="$IMAGE" '{sub(/^\*/, "", $2); sub(/^\.\//, "", $2)} $2 == f {print $1}')
+  curl -fL --output "$DIR/$IMAGE.part" --max-time 1800 "$IMAGE_URL/$IMAGE"
+  want=$(curl -fsSL --max-time 60 "$IMAGE_URL/SHA512SUMS" | awk -v f="$IMAGE" '{sub(/^\*/, "", $2); sub(/^\.\//, "", $2)} $2 == f {print $1}')
   got=$(sha512sum "$DIR/$IMAGE.part" | cut -d' ' -f1)
   if [ -z "$want" ] || [ "$want" != "$got" ]; then die "image checksum does not match"; fi
   mv "$DIR/$IMAGE.part" "$DIR/$IMAGE"
@@ -92,10 +95,14 @@ base_image() {
 
 # Checked before rebuild deletes anything, so a missing tool or key cannot cost you a VM.
 preflight() {
-  local tool
+  local tool file
   for tool in $TOOLS; do command -v "$tool" >/dev/null || die "$tool is not installed"; done
   install -d -m 0711 "$DIR"
+  for file in "$HERE"/lab-{mgmt,provider}.xml; do
+    [ -s "$file" ] || die "Missing network definition: $file"
+  done
   if [ "$name" != bm01 ]; then
+    [ -s "$HERE/user-data.yaml" ] || die "Missing cloud-init template"
     ssh_key >/dev/null
     base_image
   fi
@@ -114,7 +121,9 @@ require_ours() {
   if [ "$(virsh desc "$name" --config)" != "$MARK" ]; then
     die "$name was not created by this script. Nothing was changed."
   fi
-  paths=$(virsh domblklist "$name" --inactive --details | awk 'NR > 2 && NF >= 4 && $4 != "-" {print $4}')
+  # A hot-plugged disk can be absent from the saved definition.
+  paths=$(virsh domblklist "$name" --inactive --details | disk_paths)
+  paths+=$'\n'$(virsh domblklist "$name" --details | disk_paths)
   while read -r path; do
     case "$path" in
       "" | "$disk" | "$seed") ;;
@@ -123,11 +132,17 @@ require_ours() {
   done <<< "$paths"
 }
 
+disk_paths() {
+  awk 'NR > 2 && NF >= 4 && $4 != "-" {if (NF != 4) exit 1; print $4}'
+}
+
 networks() {
-  local net
+  local net defined active
+  defined=$(virsh net-list --all --name)
+  active=$(virsh net-list --name)
   for net in lab-mgmt lab-provider; do
-    virsh net-info "$net" >/dev/null 2>&1 || virsh net-define "$HERE/$net.xml"
-    virsh net-list --name | grep -x "$net" >/dev/null || virsh net-start "$net"
+    grep -Fxq "$net" <<< "$defined" || virsh net-define "$HERE/$net.xml"
+    grep -Fxq "$net" <<< "$active" || virsh net-start "$net"
     virsh net-autostart "$net" >/dev/null
   done
 }
@@ -175,7 +190,7 @@ create() (
   if [ -e "$disk" ]; then
     die "$disk is left over from an earlier VM. Remove it with: sudo host/lab.sh delete $name"
   fi
-  networks
+  if [ "$1" = create ]; then networks; fi
 
   if [ "$name" = bm01 ]; then
     qemu-img create -q -f qcow2 "$disk" "$size"
@@ -208,12 +223,15 @@ create() (
 delete() {
   if exists; then
     require_ours
+    if [ "${1:-}" = rebuild ]; then networks; fi
     local active
     active=$(virsh list --name) || die "cannot check active VMs"
     if grep -Fxq -- "$name" <<< "$active"; then
       virsh destroy "$name" >/dev/null || die "cannot stop $name, keeping its definition and disks"
     fi
     virsh undefine "$name" --nvram
+  elif [ "${1:-}" = rebuild ]; then
+    networks
   fi
   rm -f "${DIR:?}/${name:?}.qcow2" "${DIR:?}/${name:?}-seed.iso"
 }
@@ -227,8 +245,8 @@ main() {
   [ "$(id -u)" -eq 0 ] || die "run this command with sudo"
   spec "${2:-}"
   if [ "$1" != delete ]; then preflight; fi
-  if [ "$1" != create ]; then delete; fi
-  if [ "$1" != delete ]; then create; fi
+  if [ "$1" != create ]; then delete "$1"; fi
+  if [ "$1" != delete ]; then create "$1"; fi
 }
 
 # Lets the tests source this file without running a command.

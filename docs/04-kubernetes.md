@@ -5,7 +5,7 @@
 ## Prepare the guest
 
 - Use the [Project 1 host setup](01-openstack.md#prepare-the-host). Run Bash from the repository root. From Fish, enter `bash` first.
-- Check `virsh -c qemu:///system list --all`. Only run `sudo host/lab.sh create k8s01` for a new VM. Reuse an existing installation.
+- Check `virsh -c qemu:///system list --all`. Start a stopped guest with `virsh -c qemu:///system start k8s01`. Only run `sudo host/lab.sh create k8s01` if absent.
 - Connect to the management address from [host/lab.sh](../host/lab.sh). Stay in the guest for the remaining exercises.
 
 ```bash
@@ -39,16 +39,17 @@ timeout 240s cloud-init status --wait &&
 
 ## Deploy the API
 
-- Use the same guest Bash session. Check that the node is Ready and the names are free. If either resource exists, stop before creating or deleting anything.
+- Stay in guest Bash. Wait for node registration and readiness. Stop if a command fails, either name is taken or any pod already matches the Service selector.
 
 ```bash
 k() { sudo k3s kubectl -n default "$@"; }
-k wait --for=condition=Ready node/k8s01 --timeout=300s
-k get deployment/hello service/hello --ignore-not-found
+k wait --for=create --for=condition=Ready node/k8s01 --timeout=300s &&
+  k get deployment/hello service/hello --ignore-not-found &&
+  k get pods -l app=hello
 ```
 
 ```bash
-k create -f - <<'YAML'
+k create -f - <<'YAML' &&
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -81,8 +82,10 @@ spec:
           readinessProbe:
             httpGet: {path: /, port: 8000}
 YAML
-k expose deployment hello --port=80 --target-port=8000
+  k expose deployment hello --port=80 --target-port=8000
 ```
+
+- If exposure fails, inspect `k get deployment/hello service/hello`. Retry only the expose command if the Service is absent and the Deployment is yours.
 
 ## Test the update and rollback
 
@@ -123,13 +126,17 @@ k get pods -l app=hello
 ```
 
 ```bash
-pod() { k get pods -l app=hello -o name; }
+pod() {
+  local name
+  name=$(k get pods -l app=hello -o name) || return 1
+  [[ $name == pod/hello-* && $name != *[[:space:]]* ]] || return 1
+  echo "$name"
+}
 old=$(pod) &&
-  [[ $old == pod/hello-* && $old != *[[:space:]]* ]] &&
   k delete "$old" --timeout=120s &&
   check_api v1 &&
   new=$(pod) &&
-  [[ $new == pod/hello-* && $new != "$old" ]] &&
+  [[ $new != "$old" ]] &&
   echo "PASS $old replaced by $new on $ip"
 ```
 
@@ -137,9 +144,9 @@ old=$(pod) &&
 
 ## Remove the test API
 
-- Delete only the resources created above. The final query should print nothing. The K3s VM remains intact.
+- Delete only the resources created above. After reconnecting, redefine `k` in [Deploy the API](#deploy-the-api) and check ownership first. The final query should print nothing. The K3s VM remains intact.
 
 ```bash
-k delete service/hello deployment/hello --timeout=120s &&
+k delete service/hello deployment/hello --ignore-not-found --timeout=120s &&
   k get service/hello deployment/hello --ignore-not-found
 ```

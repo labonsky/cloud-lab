@@ -5,31 +5,32 @@ Test scheduling during maintenance.
 ## Boot and verify
 
 - Install [Terraform](https://developer.hashicorp.com/terraform/install) on the host.
-- Load the CLI profile from the repo root in each Bash session.
+- Enter `bash` from Fish. Load the CLI profile in each session. Stop on errors unless a failure is expected.
 
 ```bash
-source .venv/bin/activate
-export OS_CLIENT_CONFIG_FILE="$PWD/private/clouds.yaml" OS_CLOUD=kolla-admin
+cd ~/projects/cloud-lab && source .venv/bin/activate &&
+  export OS_CLIENT_CONFIG_FILE="$PWD/private/clouds.yaml" OS_CLOUD=kolla-admin &&
+  openstack server list
 ```
 
 - Boot `debian13-test` with [Terraform](../tenant/main.tf).
 
 ```bash
-terraform -chdir=tenant init
-terraform -chdir=tenant validate
-terraform -chdir=tenant plan
+terraform -chdir=tenant init &&
+  terraform -chdir=tenant validate &&
+  terraform -chdir=tenant plan
 ```
 
 - For the first deployment, expect one instance to add and no changes or deletions. Stop if the plan differs.
 
 ```bash
-terraform -chdir=tenant apply
-server=$(terraform -chdir=tenant output -raw server_id)
-python3 tenant/boot.py "$server"
+terraform -chdir=tenant apply &&
+  server=$(terraform -chdir=tenant output -raw server_id) &&
+  python3 tenant/boot.py "$server"
 ```
 
 - Nova may report `ACTIVE` early. The [check](../tenant/boot.py) waits for `LAB_DEBIAN_READY` from cloud-init.
-- On failure, run `openstack console log show debian13-test`.
+- On failure, compare `terraform -chdir=tenant state list` and `openstack server list`. Check the fault by ID for an ERROR server or `openstack console log show SERVER_ID` for a missing marker. Restore scheduling before retrying. If state tracks the failed instance, follow [replacement](#prove-recovery). Otherwise resolve any orphan by ID before repeating the plan.
 - Check the server’s domain for `type='kvm'`.
 
 ```bash
@@ -38,42 +39,49 @@ ssh lab@10.77.0.11 sudo docker exec nova_libvirt virsh dumpxml "$server" | grep 
 
 ## Pause scheduling
 
-- Confirm `cloud01` is the compute host.
+- Require the regular compute service on `cloud01` to be enabled and up. Ironic can add another service after Project 3. Stop if a server named `blocked` already exists.
 
 ```bash
 openstack compute service list --service nova-compute
+openstack server list --name '^blocked$'
 ```
 
-- Disable scheduling. Expect the request for `blocked` to fail.
+- This temporarily prevents new VM scheduling. Expect the request for `blocked` to fail. The subshell restores scheduling on exit.
 
 ```bash
-openstack compute service set --disable --disable-reason maintenance cloud01 nova-compute
-openstack server create blocked --flavor lab.small --image debian-13 --network first-net --wait
+(
+  openstack compute service set --disable --disable-reason maintenance cloud01 nova-compute || exit 1
+  trap 'openstack compute service set --enable cloud01 nova-compute || echo "Re-enable scheduling manually" >&2' EXIT
+  timeout 300s openstack server create blocked --flavor lab.small --image debian-13 \
+    --network first-net --wait -f value -c id
+)
 ```
 
-- Check the fault and the running VM.
+- Check the fault and existing VMs. A local timeout does not cancel the request. Confirm scheduling recovered.
 
 ```bash
 openstack server show blocked -c status -c fault
 openstack server list
+openstack compute service list --service nova-compute
 ```
 
-- **Always re-enable scheduling**, including after unexpected failures.
+- **If still disabled after interruption**, re-enable scheduling and verify again.
 
 ```bash
 openstack compute service set --enable cloud01 nova-compute
 ```
 
-- If `blocked` exists, remove it with `openstack server delete blocked --wait`.
+- Remove only this run’s confirmed test server with `timeout 300s openstack server delete SERVER_ID --wait`. Recheck the list after a timeout.
 
 ## Prove recovery
 
 - Replace the Terraform VM and verify the new boot.
 
 ```bash
-terraform -chdir=tenant apply -replace=openstack_compute_instance_v2.lab
-python3 tenant/boot.py "$(terraform -chdir=tenant output -raw server_id)"
-terraform -chdir=tenant plan
+terraform -chdir=tenant apply -replace=openstack_compute_instance_v2.lab &&
+  server=$(terraform -chdir=tenant output -raw server_id) &&
+  python3 tenant/boot.py "$server" &&
+  terraform -chdir=tenant plan
 ```
 
 - Expect a clean plan.
