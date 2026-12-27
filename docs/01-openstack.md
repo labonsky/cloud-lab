@@ -17,11 +17,14 @@ and bash host/lab.sh check
 
 ## Deploy
 
+- The lab already has a running `cloud01`. Skip creation if it exists. Check with `virsh -c qemu:///system list --all`.
+- For a stopped guest, run `virsh -c qemu:///system start cloud01`. Only create the VM if absent.
+
 ```bash
 sudo host/lab.sh create cloud01
 ```
 
-- Run [the installer](../host/openstack.sh) **without sudo**. It retries SSH during startup.
+- When ready to deploy OpenStack, run [the installer](../host/openstack.sh) **without sudo**. It retries SSH during startup.
 - Accept the new guest’s SSH host key on first connection.
 
 ```bash
