@@ -20,6 +20,12 @@
 - `bm01` — simulated bare metal, 2 vCPUs and 4 GiB RAM.
 - `k8s01` — K3s, 4 vCPUs and 16 GiB RAM.
 
+## Park or restart the lab
+
+- Clone [lifecycle-cloud-lab](https://github.com/labonsky/lifecycle-cloud-lab) beside this repository. Run as the regular libvirt user on the host.
+- Use `bash ~/projects/lifecycle-cloud-lab/lifecycle.sh status` to check the lab. Replace `status` with `park` to shut it down or `start` to bring it back.
+- Save work first. Disks and configuration stay in place. Leave the bare-metal target powered off and available in Ironic.
+
 ## Verify
 
 - Find VM addresses in [host/lab.sh](host/lab.sh).
