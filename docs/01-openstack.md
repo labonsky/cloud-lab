@@ -38,7 +38,8 @@ host/openstack.sh
 
 - [Debian 13](https://www.debian.org/releases/trixie/release-notes/issues.en.html) skips `/etc/sysctl.conf` at boot. New deployments use `/etc/sysctl.d/90-kolla.conf`. Pulling this repo alone leaves existing guests unchanged.
 - If the VIP is missing, check `sysctl net.ipv4.ip_nonlocal_bind` and `sudo journalctl -b -u kolla-haproxy-container` on the controller. In the lab, the value reverted to `0` and HAProxy exhausted its retries. Restoring `1` and starting HAProxy let Keepalived assign the VIP again.
-- **Test coverage** — [The persistence change](https://github.com/labonsky/cloud-lab/pull/26) passed a clean park and start on an existing installation. A second unassisted cycle verified [the revised readiness checks](https://github.com/labonsky/lifecycle-cloud-lab/pull/4) with `cloud-lab` at `f64169e` and `lifecycle-cloud-lab` at `8629a9b`. All 20 startup checks passed with no warnings or failures.
+- **Verified** — [The persistence change](https://github.com/labonsky/cloud-lab/pull/26) survived three graceful park and start cycles. All 11 Kolla settings persisted on the latest boot. The original instance reached its login prompt.
+- [Lifecycle #6](https://github.com/labonsky/lifecycle-cloud-lab#live-verification) passed all 20 startup checks without intervention using `cloud-lab` at `2697873` and `lifecycle-cloud-lab` at `78c366b`. The containers were already healthy on the first check.
 
 ## Open Horizon
 
