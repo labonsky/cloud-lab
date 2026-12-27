@@ -12,6 +12,8 @@ esac
 
 # Wait for the guest's first boot before touching apt. Only cloud01 runs Kolla.
 scp -o ConnectionAttempts=60 -o ConnectTimeout=5 kolla/globals.d/10-base.yml "$guest:"
+# Pass only the locally validated literal option to the guest's Bash.
+# shellcheck disable=SC2029
 ssh "$guest" 'bash -se --' "$@" <<'GUEST'
 cd "$HOME"
 # Code 2 means first boot finished with warnings. Continue, because later steps check what they need.
