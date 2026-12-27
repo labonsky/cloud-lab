@@ -184,7 +184,7 @@ esac""")
         self.assertIn("virsh undefine cloud01", self.log.read_text())
         self.assertFalse((self.images / "cloud01.qcow2").exists())
 
-    def test_created_vms_carry_the_mark(self):
+    def test_created_vms_carry_the_mark_and_use_uefi(self):
         self.tool("virsh")
         for name in ("cloud01", "k8s01", "bm01"):
             result = self.lab("create", name)
@@ -193,13 +193,7 @@ esac""")
         self.assertEqual(len(installs), 3)
         for line in installs:
             self.assertIn(f"--metadata description={MARK}", line)
-
-    def test_cloud01_uses_uefi_without_secure_boot(self):
-        self.tool("virsh")
-        result = self.lab("create", "cloud01")
-        self.assertEqual(result.returncode, 0, result.stderr)
-        install = next(line for line in self.log.read_text().splitlines() if line.startswith("virt-install"))
-        self.assertIn("--boot firmware=efi,firmware.feature0.name=secure-boot,firmware.feature0.enabled=no", install)
+            self.assertIn("--boot firmware=efi,firmware.feature0.name=secure-boot,firmware.feature0.enabled=no", line)
 
     def test_cached_image_and_checksum(self):
         self.tool("virsh")
