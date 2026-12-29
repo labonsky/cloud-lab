@@ -251,7 +251,62 @@ esac""")
         self.virsh()
         self.assertEqual(self.lab("delete", "cloud01").returncode, 0)
         self.assertIn("virsh undefine cloud01", self.log.read_text())
+        # Every check must use the same saved and current lists.
+        self.assertEqual(self.log.read_text().count("virsh domblklist"), 2)
         self.assertFalse((self.images / "cloud01.qcow2").exists())
+
+    def test_delete_needs_each_file_on_both_disk_lists(self):
+        header = " Type Device Target Source\n----\n"
+        empty_cd = " file cdrom sda -\n"
+        for name in ("cloud01", "k8s01", "bm01"):
+            disk, seed = self.images / f"{name}.qcow2", self.images / f"{name}-seed.iso"
+            vda = header + f" file disk vda {disk}\n"
+            both = vda + f" file cdrom sda {seed}\n"
+            self.tool("virsh", f"""case "$1" in
+  list) echo {name} ;;
+  desc) echo "{MARK}" ;;
+  domblklist) if [[ $* == *--inactive* ]]; then cat saved; else cat current; fi ;;
+esac""")
+            for case, saved, current, seed_kind, allowed in (
+                    ("no disk listed", header, header, None, False),
+                    ("disk only saved", vda, header, None, False),
+                    ("disk only current", header, vda, None, False),
+                    ("saved lookup fails", None, vda, None, False),
+                    ("current lookup fails", vda, None, None, False),
+                    ("partial row", vda + " file cdrom sda\n", vda, None, False),
+                    ("stray seed", vda + empty_cd, vda + empty_cd, "file", False),
+                    ("stray seed symlink", vda, vda, "symlink", False),
+                    ("seed only saved", both, vda, "file", False),
+                    ("seed only current", vda, both, "file", False),
+                    ("empty CD", vda + empty_cd, vda + empty_cd, None, True),
+                    ("attached seed", both, both, "file", name != "bm01")):
+                for command in ("delete",) if allowed else ("delete", "rebuild"):
+                    with self.subTest(name=name, case=case, command=command):
+                        self.log.write_text("")
+                        disk.write_bytes(b"disk")
+                        seed.unlink(missing_ok=True)
+                        if seed_kind == "file":
+                            seed.write_bytes(b"seed")
+                        elif seed_kind == "symlink":
+                            seed.symlink_to(self.root / "missing")
+                        for filename, text in (("saved", saved), ("current", current)):
+                            (self.root / filename).unlink(missing_ok=True)
+                            if text is not None:
+                                (self.root / filename).write_text(text)
+                        result = self.lab(command, name)
+                        if allowed:
+                            self.assertEqual(result.returncode, 0, result.stderr)
+                            self.assertFalse(disk.exists() or seed.exists())
+                            continue
+                        self.assertNotEqual(result.returncode, 0)
+                        self.assertNotRegex(self.log.read_text(), "virsh (destroy|undefine|net-)")
+                        self.assertEqual(disk.read_bytes(), b"disk")
+                        if seed_kind == "file":
+                            self.assertEqual(seed.read_bytes(), b"seed")
+                        self.assertEqual(seed.is_symlink(), seed_kind == "symlink")
+            # A leftover overlay would block the next guest's preflight.
+            disk.unlink(missing_ok=True)
+            seed.unlink(missing_ok=True)
 
     def test_created_vms_carry_the_mark_and_use_uefi(self):
         self.tool("virsh")
@@ -347,8 +402,15 @@ exit "${PROFILE_RC:-0}"
 case "$2" in
   list) [ "$1" != "${FAIL_LIST:-}" ] || exit 1
         if [ -f "$1" ]; then cat "$1"; fi ;;
-  create) echo "$3" > "$1" ;;
-  show) echo "${IMAGE_STATUS:-active}"; exit "${SHOW_RC:-0}" ;;
+  create) case "$1" in
+            network|subnet) echo "$1-id" | tee "$1" ;;
+            *) echo "$3" > "$1" ;;
+          esac ;;
+  show) case "${!#}" in
+          network_id) echo "${SUBNET_OWNER:-network-id}" ;;
+          cidr) echo "${SUBNET_CIDR:-192.168.236.0/24}" ;;
+          *) echo "${IMAGE_STATUS:-active}"; exit "${SHOW_RC:-0}" ;;
+        esac ;;
 esac
 """)
 
@@ -357,10 +419,36 @@ esac
         self.assertNotEqual(self.bash("host/openstack.sh", FAIL_LIST="network").returncode, 0)
         self.assertFalse((self.root / "network").exists())
         self.assertFalse(list((self.root / "private").glob("debian.*")))
-        result = self.bash("host/openstack.sh")
-        self.assertEqual(result.returncode, 0, result.stderr)
+        for _ in range(2):
+            result = self.bash("host/openstack.sh")
+            self.assertEqual(result.returncode, 0, result.stderr)
         for kind in ("image", "flavor", "network", "subnet"):
             self.assertEqual(self.log.read_text().count(f"openstack {kind} create "), 1)
+        self.assertIn("openstack subnet create first-subnet --network network-id ", self.log.read_text())
+
+    def test_conflicting_first_network_is_left_alone(self):
+        self.mock_deploy()
+        for case, network, subnet, env in (
+                ("duplicate network", "a\nb\n", "", {}),
+                ("duplicate subnet", "", "a\nb\n", {}),
+                ("orphan subnet", "", "subnet-id\n", {}),
+                ("other network", "network-id\n", "subnet-id\n", {"SUBNET_OWNER": "other"}),
+                ("other range", "network-id\n", "subnet-id\n", {"SUBNET_CIDR": "10.0.0.0/24"}),
+                ("failed subnet query", "", "", {"FAIL_LIST": "subnet"})):
+            with self.subTest(case=case):
+                self.log.write_text("")
+                (self.root / "network").write_text(network)
+                (self.root / "subnet").write_text(subnet)
+                self.assertNotEqual(self.bash("host/openstack.sh", **env).returncode, 0)
+                self.assertIn("openstack network list", self.log.read_text())
+                self.assertNotRegex(self.log.read_text(), "openstack (network|subnet) (create|delete|set)")
+
+    def test_first_subnet_is_checked_after_creation(self):
+        self.mock_deploy()
+        result = self.bash("host/openstack.sh", SUBNET_CIDR="10.0.0.0/24")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("openstack subnet create", self.log.read_text())
+        self.assertNotIn("Ready for Horizon", result.stdout)
 
     def test_image_upload_without_sudo_when_readable(self):
         self.mock_deploy()
@@ -423,6 +511,94 @@ esac
         self.mock_deploy()
         self.assertNotEqual(self.bash("host/openstack.sh", DEPLOY_RC="1").returncode, 0)
         self.assertNotIn("openstack ", self.log.read_text())
+
+    def test_failed_virsh_desc_with_matching_mark_keeps_vm(self):
+        (self.images / "cloud01.qcow2").touch()
+        for rc in (1, 124):
+            self.tool("virsh", f"""case "$1" in
+  list) echo cloud01 ;;
+  desc) echo "{MARK}"; exit {rc} ;;
+  domblklist) printf ' Type Device Target Source\\n----\\n file disk vda {self.images}/cloud01.qcow2\\n' ;;
+esac""")
+            for command in ("delete", "rebuild"):
+                with self.subTest(rc=rc, command=command):
+                    self.log.write_text("")
+                    result = self.lab(command, "cloud01")
+                    self.assert_untouched(result)
+                    self.assertIn("cannot check cloud01 description", result.stderr)
+
+    def test_failed_hostname_with_matching_output_stops_openstack_setup(self):
+        script = (ROOT / "host/openstack.sh").read_text()
+        guest = script.split("<<'GUEST'\n")[1].split("\nGUEST")[0]
+        self.assertEqual(guest.count("[ ! -c /dev/kvm ]"), 1)
+        guest = guest.replace("[ ! -c /dev/kvm ]", "false")
+        self.tool("cloud-init")
+        self.tool("ip")
+        self.tool("sudo", "exit 9")
+        for rc in (1, 124):
+            with self.subTest(rc=rc):
+                self.log.write_text("")
+                self.tool("hostname", f"echo cloud01; exit {rc}")
+                result = self.bash("-ec", guest, HOME=str(self.root))
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn("Expected cloud01", result.stderr)
+                self.assertNotIn("sudo apt-get", self.log.read_text())
+
+    def test_bm01_rebuild_refused_without_mutation(self):
+        disk = self.images / "bm01.qcow2"
+        disk.write_bytes(b"keep")
+        self.tool("virsh", f"""case "$1" in
+  list) echo bm01 ;;
+  desc) echo "{MARK}" ;;
+  domblklist) printf ' Type Device Target Source\\n----\\n file disk vda {disk}\\n' ;;
+esac""")
+        result = self.lab("rebuild", "bm01")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("Cannot rebuild bm01", result.stderr)
+        self.assertEqual(self.log.read_text(), "")
+        self.assertEqual(disk.read_bytes(), b"keep")
+
+    def test_bm01_create_and_delete_guarded_by_sushy_conf(self):
+        disk = self.images / "bm01.qcow2"
+        conf = self.root / "private/sushy.conf"
+        conf.parent.mkdir()
+        broken_target = str(self.root / "missing-sushy.conf")
+        self.tool("virsh", f"""case "$1" in
+  list) if [ "$2" = --all ]; then echo bm01; fi ;;
+  desc) echo "{MARK}" ;;
+  domblklist) printf ' Type Device Target Source\\n----\\n file disk vda {disk}\\n' ;;
+esac""")
+        for kind in ("regular", "empty", "broken_symlink"):
+            disk.write_bytes(b"keep")
+            if kind == "regular":
+                conf.write_text("SUSHY_EMULATOR_ALLOWED_INSTANCES = ['id']\n")
+            elif kind == "empty":
+                conf.write_text("")
+            else:
+                conf.symlink_to(broken_target)
+            try:
+                for command in ("create", "delete"):
+                    with self.subTest(kind=kind, command=command):
+                        self.log.write_text("")
+                        result = self.lab(command, "bm01")
+                        self.assertNotEqual(result.returncode, 0)
+                        self.assertIn("sushy.conf", result.stderr)
+                        self.assertEqual(self.log.read_text(), "")
+                        self.assertEqual(disk.read_bytes(), b"keep")
+                        if kind == "broken_symlink":
+                            self.assertTrue(conf.is_symlink())
+                            self.assertEqual(os.readlink(conf), broken_target)
+            finally:
+                conf.unlink()
+        self.log.write_text("")
+        result = self.lab("delete", "bm01")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("virsh undefine bm01", self.log.read_text())
+        self.assertFalse(disk.exists())
+        self.tool("virsh")
+        result = self.lab("create", "bm01")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("virt-install --name bm01", self.log.read_text())
 
 
 class RepoTests(unittest.TestCase):

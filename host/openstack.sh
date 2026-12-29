@@ -28,7 +28,7 @@ elif [ "$code" -ne 0 ]; then
   echo "First boot failed. Inspect 'cloud-init status --long' on cloud01." >&2
   exit 1
 fi
-if [ "$(hostname -s)" != cloud01 ] || [ ! -c /dev/kvm ]; then
+if ! host=$(hostname -s) || [ "$host" != cloud01 ] || [ ! -c /dev/kvm ]; then
   echo "Expected cloud01 with /dev/kvm. Check nested virtualization on the host." >&2
   exit 1
 fi
@@ -108,8 +108,41 @@ if [ "$status" != active ]; then
   exit 1
 fi
 if missing flavor lab.small; then openstack flavor create lab.small --vcpus 1 --ram 2048 --disk 10; fi
-if missing network first-net; then openstack network create first-net; fi
-if missing subnet first-subnet; then
-  openstack subnet create first-subnet --network first-net --subnet-range 192.168.236.0/24
+
+# Prints the ID of the only match, or nothing if the name is unused.
+only_id() { # KIND NAME
+  local ids
+  ids=$(openstack "$1" list --name "$2" -f value -c ID) || exit 1
+  if [[ $ids == *$'\n'* ]]; then
+    echo "More than one $1 is named $2. See docs/01-openstack.md." >&2
+    exit 1
+  fi
+  echo "$ids"
+}
+
+# Sets both IDs. An existing first-subnet must belong to first-net and have the lab range.
+read_network() {
+  local owner cidr
+  network_id=$(only_id network first-net)
+  subnet_id=$(only_id subnet first-subnet)
+  if [ -z "$subnet_id" ]; then return; fi
+  owner=$(openstack subnet show "$subnet_id" -f value -c network_id)
+  cidr=$(openstack subnet show "$subnet_id" -f value -c cidr)
+  if [ -z "$network_id" ] || [ "$owner" != "$network_id" ] || [ "$cidr" != "$subnet_range" ]; then
+    echo "first-subnet $subnet_id must belong to first-net and use $subnet_range. See docs/01-openstack.md." >&2
+    exit 1
+  fi
+}
+
+subnet_range=192.168.236.0/24
+read_network
+if [ -z "$network_id" ]; then network_id=$(openstack network create first-net -f value -c id); fi
+if [ -z "$subnet_id" ]; then
+  openstack subnet create first-subnet --network "$network_id" --subnet-range "$subnet_range"
+fi
+read_network
+if [ -z "$network_id" ] || [ -z "$subnet_id" ]; then
+  echo "first-net or first-subnet is missing after setup. See docs/01-openstack.md." >&2
+  exit 1
 fi
 echo "Ready for Horizon. Follow docs/01-openstack.md from Open Horizon."

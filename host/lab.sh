@@ -17,7 +17,7 @@ usage() {
 Usage: host/lab.sh check             Read-only host checks
        sudo host/lab.sh create VM    Create cloud01, k8s01 or bm01
        sudo host/lab.sh delete VM    Delete that VM and its disk
-       sudo host/lab.sh rebuild VM   Delete, then create
+       sudo host/lab.sh rebuild VM   Delete, then create (cloud01 or k8s01)
 USAGE
 }
 die() { echo "error: $*" >&2; exit 1; }
@@ -123,13 +123,15 @@ exists() {
 
 # Stops unless the VM carries our mark and all its disks are ours. A matching name is not enough.
 require_ours() {
-  local path paths
-  if [ "$(virsh desc "$name" --config)" != "$MARK" ]; then
+  local desc path paths
+  desc=$(virsh desc "$name" --config) || die "cannot check $name description. Nothing was changed."
+  if [ "$desc" != "$MARK" ]; then
     die "$name was not created by this script. Nothing was changed."
   fi
-  # A hot-plugged disk can be absent from the saved definition.
-  paths=$(virsh domblklist "$name" --inactive --details | disk_paths)
-  paths+=$'\n'$(virsh domblklist "$name" --details | disk_paths)
+  # A hot-plugged disk can be absent from the saved definition. require_attached reuses both lists.
+  saved_paths=$(virsh domblklist "$name" --inactive --details | disk_paths) || die "cannot read the saved disks of $name. Nothing was changed."
+  current_paths=$(virsh domblklist "$name" --details | disk_paths) || die "cannot read the current disks of $name. Nothing was changed."
+  paths=$saved_paths$'\n'$current_paths
   while read -r path; do
     case "$path" in
       "" | "$disk" | "$seed") ;;
@@ -139,7 +141,23 @@ require_ours() {
 }
 
 disk_paths() {
-  awk 'NR > 2 && NF >= 4 && $4 != "-" {if (NF != 4) exit 1; print $4}'
+  awk 'NR > 2 && NF {if (NF != 4) exit 1; if ($4 != "-") print $4}'
+}
+
+# Sets owned to the files delete may remove. The saved and current VM must both use each one.
+# Run require_ours first. Separate from it, so a stray file only blocks delete and rebuild.
+require_attached() {
+  local path
+  owned=("$disk")
+  if [ -e "$seed" ] || [ -L "$seed" ]; then
+    if [ "$name" = bm01 ]; then die "$seed exists, but bm01 never has a seed. Inspect it. Nothing was changed."; fi
+    owned+=("$seed")
+  fi
+  for path in "${owned[@]}"; do
+    if ! grep -Fxq -- "$path" <<< "$saved_paths" || ! grep -Fxq -- "$path" <<< "$current_paths"; then
+      die "$path is not attached to both the saved and current $name. Inspect it. Nothing was changed."
+    fi
+  done
 }
 
 networks() {
@@ -235,19 +253,32 @@ create() (
 
 delete() {
   if exists; then
+    local active owned saved_paths current_paths
     require_ours
+    require_attached
     if [ "${1:-}" = rebuild ]; then networks; fi
-    local active
     active=$(virsh list --name) || die "cannot check active VMs"
     if grep -Fxq -- "$name" <<< "$active"; then
       virsh destroy "$name" >/dev/null || die "cannot stop $name, keeping its definition and disks"
     fi
     virsh undefine "$name" --nvram
-    rm -f "${DIR:?}/${name:?}.qcow2" "${DIR:?}/${name:?}-seed.iso"
+    rm -f -- "${owned[@]}"
     return
   fi
   require_no_files
   if [ "${1:-}" = rebuild ]; then networks; fi
+}
+
+# Recreating bm01 assigns a new libvirt UUID and breaks Ironic/Redfish registration.
+guard_bm01() {
+  [ "$name" = bm01 ] || return 0
+  if [ "$1" = rebuild ]; then
+    die "Cannot rebuild bm01 in one step: recreation assigns a new libvirt UUID. Retire it in Ironic first. See docs/03-ironic.md."
+  fi
+  local sushy_conf="$HERE/../private/sushy.conf"
+  if [ -e "$sushy_conf" ] || [ -L "$sushy_conf" ]; then
+    die "$sushy_conf exists. Retire bm01 in Ironic, stop the emulator and move the old allowlist off-path privately before $1 bm01. See docs/03-ironic.md."
+  fi
 }
 
 main() {
@@ -258,6 +289,7 @@ main() {
   esac
   [ "$(id -u)" -eq 0 ] || die "run this command with sudo"
   spec "${2:-}"
+  guard_bm01 "$1"
   if [ "$1" != delete ]; then preflight; fi
   if [ "$1" != create ]; then delete "$1"; fi
   if [ "$1" != delete ]; then create "$1"; fi
