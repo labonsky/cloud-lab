@@ -19,6 +19,7 @@ and bash host/lab.sh check
 
 - Check `virsh -c qemu:///system list --all`. Skip creation if `cloud01` exists. If OpenStack is already deployed, skip the installer too. A rerun can restart services.
 - Keep the original Debian base image with both guest disks. If it is missing or empty, creation and rebuild stop while either overlay exists. Keep running guests up, recover the exact original base and check its saved checksum before retrying. Never substitute a newer image.
+- If a guest disk or cloud-init seed exists without a managed libvirt definition (including an empty file or broken symlink), `host/lab.sh` blocks `create`, `delete` and `rebuild` and leaves the file untouched. Inspect it before making changes.
 - For a parked lab, use [lifecycle start](../README.md#park-or-restart-the-lab). During initial setup, use `virsh -c qemu:///system start cloud01` for a stopped guest. Only create the VM if absent.
 
 ```bash
