@@ -70,7 +70,8 @@ After deployment, `exit` back to the host. Check `prov0` belongs to `br-ex` befo
 
 ```bash
 [[ $net =~ ^[0-9]{1,3}(\.[0-9]{1,3}){2}$ ]] &&
-  ssh "$cloud" 'sudo docker exec openvswitch_vswitchd ovs-vsctl port-to-br prov0' | grep -Fx br-ex &&
+  br=$(ssh "$cloud" 'sudo docker exec openvswitch_vswitchd ovs-vsctl port-to-br prov0') &&
+  [[ $br == br-ex ]] &&
   ssh "$cloud" "sudo ip link set br-ex up &&
     sudo ip address replace $net.1/24 dev br-ex && ip route"
 ```
@@ -257,7 +258,9 @@ timeout 300s ssh -o ConnectionAttempts=12 -o ConnectTimeout=5 -J "$cloud" debian
 **Release can erase the deployed disk.** Check the server ID and save any needed data first. Leave the node registered.
 
 ```bash
-[[ -n $server && $(bm node show bm01 -f value -c instance_uuid) == "$server" ]] &&
+[[ -n $server ]] &&
+  current=$(bm node show bm01 -f value -c instance_uuid) &&
+  [[ $current == "$server" ]] &&
   timeout 1800s openstack server delete "$server" --wait
 bm node show bm01 -c provision_state -c last_error
 openstack server list
@@ -266,4 +269,18 @@ openstack server list
 - Wait for `available`. Delete only the test resources you created with `openstack flavor delete lab.metal` and `openstack keypair delete lab`. Keep the shared network and IPA images for reuse.
 - **Managed lab** — leave Redfish running until `park`. Keep `bm01` registered. All lifecycle commands check that the three VMs belong to the lab.
 - **Standalone exercise** — stop only the emulator you launched. Confirm the job with `jobs -l` in its original shell before `kill "$emulator"`. Restart it before reuse.
-- **Permanent teardown only** — removing `bm01` breaks lifecycle checks and deletes its disk. Start from `available` with the emulator running. Run `bm node manage bm01 --wait 600 && bm node delete bm01` before stopping it. Only then use `sudo host/lab.sh delete bm01` to remove the VM and its disk.
+- **Permanent teardown or recreation** — removing `bm01` breaks lifecycle checks and deletes its disk. Recreating `bm01` assigns a new libvirt UUID and breaks the existing Redfish allowlist and Ironic registration. Always run `bm01` commands from the canonical checkout (`~/projects/cloud-lab`). `host/lab.sh` refuses one-step `rebuild bm01` in all checkouts and blocks `create`/`delete` while `private/sushy.conf` is present (including a dangling symlink), with no bypass.
+  1. Start with `bm01` `available`, idle and powered off while the emulator is running. Fully de-register the node in Ironic and confirm it is gone:
+     ```bash
+     bm node manage bm01 --wait 600 && bm node delete bm01 && bm node list
+     ```
+  2. Stop the lab Redfish emulator.
+  3. Preserve the old allowlist privately off-path (outside `private/sushy.conf`, keeping it untracked):
+     ```bash
+     mv private/sushy.conf "private/sushy.conf.retired-$(date -u +%Y%m%dT%H%M%SZ)"
+     ```
+  4. Only then delete the VM and its disk from `~/projects/cloud-lab`:
+     ```bash
+     sudo host/lab.sh delete bm01
+     ```
+  5. Before reusing a recreated `bm01`, run `sudo host/lab.sh create bm01`, read its new libvirt UUID and MAC, create a fresh `private/sushy.conf` allowlist, restart and verify Redfish, and create a fresh Ironic node and port registration with the new UUID.

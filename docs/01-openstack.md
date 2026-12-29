@@ -20,6 +20,7 @@ and bash host/lab.sh check
 - Check `virsh -c qemu:///system list --all`. Skip creation if `cloud01` exists. If OpenStack is already deployed, skip the installer too. A rerun can restart services.
 - Keep the original Debian base image with both guest disks. If it is missing or empty, creation and rebuild stop while either overlay exists. Keep running guests up, recover the exact original base and check its saved checksum before retrying. Never substitute a newer image.
 - If a guest disk or cloud-init seed exists without a managed libvirt definition (including an empty file or broken symlink), `host/lab.sh` blocks `create`, `delete` and `rebuild` and leaves the file untouched. Inspect it before making changes.
+- `delete` and `rebuild` also stop unless both the saved and current VM use its disk, and its seed if that file exists. Any `bm01` seed file stops them.
 - For a parked lab, use [lifecycle start](../README.md#park-or-restart-the-lab). During initial setup, use `virsh -c qemu:///system start cloud01` for a stopped guest. Only create the VM if absent.
 
 ```bash
@@ -72,6 +73,7 @@ sudo tailscale serve --bg --tcp=8080 tcp://INTERNAL_VIP:80
 - **Horizon unreachable** — run `curl -I http://INTERNAL_VIP/` on the host.
 - **Instance launch failed** — inspect the instance’s **Overview** tab.
 - **Image check failed** — load the [project CLI](02-operations.md#boot-and-verify). Check `openstack image list --name debian-13`. Resolve API errors first. Wait for an upload in progress. Only for a confirmed abandoned, unused upload, verify its ID, run `openstack image delete IMAGE_ID` and retry setup.
+- **Network check failed** — load the same CLI. Check `openstack network list --name first-net` and `openstack subnet list --name first-subnet --long`. Setup needs at most one of each, with `first-subnet` in `first-net` using `192.168.236.0/24`. Identify the owner of a conflict before changing it, then retry. Setup never deletes or edits either one.
 
 ### Galaxy outage
 

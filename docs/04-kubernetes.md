@@ -33,9 +33,13 @@ timeout 8s virsh event k8s01 --event reboot --loop
 
 ```bash
 timeout 240s cloud-init status --wait &&
-  curl -fsSL --max-time 60 https://get.k3s.io -o install-k3s.sh &&
+  curl -fsSL --max-time 60 https://raw.githubusercontent.com/k3s-io/k3s/v1.37.4%2Bk3s1/install.sh -o install-k3s.sh &&
+  echo "ed01f89fd977bf20ac1516bbebf8370bf3ddbaa55dac8aba610956a4c78cc00b  install-k3s.sh" | sha256sum -c - &&
   sudo timeout 900s env INSTALL_K3S_VERSION=v1.37.4+k3s1 sh install-k3s.sh
 ```
+
+- To change the pin, update the URL tag, checksum and `INSTALL_K3S_VERSION` together. Compare the new checksum through two independent sources first.
+- To roll back the pin, restore all three previous values. This does not downgrade an installed K3s.
 
 ## Deploy the API
 
@@ -93,10 +97,10 @@ YAML
 
 ```bash
 address() { k get service hello -o jsonpath='{.spec.clusterIP}'; }
-ip=$(address)
 check_api() {
+  local current
   k rollout status deployment/hello --timeout=300s || return 1
-  [[ -n $ip && $(address) == "$ip" ]] || return 1
+  current=$(address) && [[ -n $ip && $current == "$ip" ]] || return 1
   for attempt in {1..30}; do
     if body=$(curl -fsS --max-time 3 "http://$ip") &&
        [[ $body == "{\"version\":\"$1\"}" ]]; then
@@ -108,7 +112,9 @@ check_api() {
   echo "Expected $1 on $ip" >&2
   return 1
 }
-check_api v1 &&
+ip=$(address) &&
+  [[ -n $ip ]] &&
+  check_api v1 &&
   k set env deployment/hello VERSION=v2 &&
   check_api v2 &&
   k rollout undo deployment/hello &&
