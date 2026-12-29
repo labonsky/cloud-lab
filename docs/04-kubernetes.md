@@ -5,7 +5,7 @@
 ## Prepare the guest
 
 - Use the [Project 1 host setup](01-openstack.md#prepare-the-host). Run Bash from the repository root. From Fish, enter `bash` first.
-- Check `virsh -c qemu:///system list --all`. Start a stopped guest with `virsh -c qemu:///system start k8s01`. Only run `sudo host/lab.sh create k8s01` if absent.
+- Check `virsh -c qemu:///system list --all`. For a parked lab, use [lifecycle start](../README.md#park-or-restart-the-lab). During initial setup, start a stopped guest with `virsh -c qemu:///system start k8s01`. Only run `sudo host/lab.sh create k8s01` if absent.
 - Connect to the management address from [host/lab.sh](../host/lab.sh). Stay in the guest for the remaining exercises.
 
 ```bash
@@ -140,7 +140,7 @@ old=$(pod) &&
   echo "PASS $old replaced by $new on $ip"
 ```
 
-- The ReplicaSet restored its desired count. The Service kept its address because it selects ready pods by label. The pod identity changed.
+- The Service kept its ClusterIP because the Service itself stayed in place. The ReplicaSet created a replacement pod matching the Service selector. Once ready, that pod could receive traffic.
 
 ## Remove the test API
 

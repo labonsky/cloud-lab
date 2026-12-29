@@ -18,7 +18,7 @@ and bash host/lab.sh check
 ## Deploy
 
 - Check `virsh -c qemu:///system list --all`. Skip creation if `cloud01` exists. If OpenStack is already deployed, skip the installer too. A rerun can restart services.
-- For a stopped guest, run `virsh -c qemu:///system start cloud01`. Only create the VM if absent.
+- For a parked lab, use [lifecycle start](../README.md#park-or-restart-the-lab). During initial setup, use `virsh -c qemu:///system start cloud01` for a stopped guest. Only create the VM if absent.
 
 ```bash
 sudo host/lab.sh create cloud01
