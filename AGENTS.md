@@ -26,6 +26,6 @@ The goal is to learn by deploying, operating and troubleshooting a working cloud
 
 ## Work
 
-- Follow the current project in the [README](README.md), one at a time.
+- All four [projects](README.md) are complete. Maintain the existing lab. For a requested exercise, follow the relevant guide one project at a time.
 - Run `python3 -m unittest` after changing code.
 - Write down only results you saw on the lab. Passing tests don't count.

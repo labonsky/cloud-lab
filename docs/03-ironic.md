@@ -3,8 +3,8 @@
 **Complete.** Ironic provisioned Debian through Redfish and PXE. SSH confirmed Debian 13.8, completed cloud-init, two CPUs, about 4 GiB RAM and a 20 GiB disk. Releasing the test instance returned the node to `available`. The original Horizon instance stayed ACTIVE.
 
 - Use the existing [OpenStack deployment](01-openstack.md). From Fish, enter `bash` in the repository root. Keep the host shell open.
-- Reuse existing resources. If `cloud01` is shut off, run `virsh -c qemu:///system start cloud01` and wait for OpenStack to recover.
-- **Repeat run** — load the host variables below. Skip Ironic installation. Restore the [bridge](#connect-the-provisioning-network), [emulator](#restrict-redfish-to-the-test-guest) and [CLI](#select-the-right-scope). Check the existing node before [scheduling](#check-scheduling).
+- For a parked lab, use [lifecycle start](../README.md#park-or-restart-the-lab). It restores the bridge address and Redfish. During initial setup, use `virsh -c qemu:///system start cloud01` if the controller is off and wait for OpenStack.
+- **Repeat run** — load the host variables below. Skip Ironic installation. Check the [bridge](#connect-the-provisioning-network) and [emulator](#restrict-redfish-to-the-test-guest), then load the [CLI](#select-the-right-scope). Check the existing node before [scheduling](#check-scheduling).
 - Keep credentials, emulator files and logs in the ignored `private/` directory. Stop at failed checks. A timeout ends local waiting and may leave the cloud operation running.
 
 ## Load the host variables
@@ -89,7 +89,7 @@ python3 -m venv --system-site-packages .venv-bmc
 ```
 
 - The emulator has no authentication. Bind only to the lab management address and allow only the target libvirt UUID. Anyone who can reach the listener can control that target. A trailing space in that string produced an empty Systems collection.
-- Run one emulator. Keep this shell open through release. Check `ss -ltnp 'sport = :8000'` first. If one is running, load the UUID and MAC and skip the launch.
+- Run one emulator. Keep this shell open through release. Check `ss -ltnp 'sport = :8000'` first. If the lab emulator is running, load the UUID and MAC, skip the launch and verify discovery. Stop here if the listener is unfamiliar.
 
 ```bash
 uuid=$(virsh domuuid bm01 | tr -d '[:space:]')
@@ -263,6 +263,7 @@ bm node show bm01 -c provision_state -c last_error
 openstack server list
 ```
 
-- Wait for `available` before stopping the emulator. Delete only the test resources you created with `openstack flavor delete lab.metal` and `openstack keypair delete lab`. Keep the shared network and IPA images for reuse.
-- Stop the emulator with `kill "$emulator"` in the original shell after confirming its job with `jobs -l`. If that shell is gone, verify the listener PID with `ss -ltnp 'sport = :8000'` and `ps -fp PID` before stopping that process. Restart it before reusing the node.
-- Optional retirement from `available` requires a running emulator. Run `bm node manage bm01 --wait 600 && bm node delete bm01` before stopping it. Only then use `sudo host/lab.sh delete bm01` to remove the VM and its disk.
+- Wait for `available`. Delete only the test resources you created with `openstack flavor delete lab.metal` and `openstack keypair delete lab`. Keep the shared network and IPA images for reuse.
+- **Managed lab** — leave Redfish running until `park`. Keep `bm01` registered. All lifecycle commands check that the three VMs belong to the lab.
+- **Standalone exercise** — stop only the emulator you launched. Confirm the job with `jobs -l` in its original shell before `kill "$emulator"`. Restart it before reuse.
+- **Permanent teardown only** — removing `bm01` breaks lifecycle checks and deletes its disk. Start from `available` with the emulator running. Run `bm node manage bm01 --wait 600 && bm node delete bm01` before stopping it. Only then use `sudo host/lab.sh delete bm01` to remove the VM and its disk.
