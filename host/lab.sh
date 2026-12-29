@@ -81,11 +81,17 @@ ssh_key() {
 
 # Downloads once and then stays fixed, so every rebuild uses the same image.
 base_image() {
-  local want got
+  local want got overlay
   if [ -s "$DIR/$IMAGE" ]; then
     qemu-img info -f qcow2 "$DIR/$IMAGE" >/dev/null || die "Cannot open cached image $DIR/$IMAGE"
     return
   fi
+  # Both overlays read unchanged blocks from this exact base, even while parked.
+  for overlay in "$DIR/cloud01.qcow2" "$DIR/k8s01.qcow2"; do
+    if [ -e "$overlay" ] || [ -L "$overlay" ]; then
+      die "$overlay exists. Restore the original $DIR/$IMAGE before continuing. Keep running guests up."
+    fi
+  done
   curl -fL --output "$DIR/$IMAGE.part" --max-time 1800 "$IMAGE_URL/$IMAGE"
   want=$(curl -fsSL --max-time 60 "$IMAGE_URL/SHA512SUMS" | awk -v f="$IMAGE" '{sub(/^\*/, "", $2); sub(/^\.\//, "", $2)} $2 == f {print $1}')
   got=$(sha512sum "$DIR/$IMAGE.part" | cut -d' ' -f1)
