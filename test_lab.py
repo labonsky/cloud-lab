@@ -247,12 +247,28 @@ fi""")
         self.tool("qemu-img", "exit 1")
         self.assert_untouched(self.lab("rebuild", "cloud01"))
 
-    def test_bad_image_does_not_replace_running_vm(self):
+    def test_missing_base_preserves_both_overlays(self):
         self.virsh()
         self.base.unlink()
-        (self.images / "cloud01.qcow2").touch()
+        for guest, action in (("cloud01", "rebuild"), ("k8s01", "create")):
+            with self.subTest(guest=guest):
+                disk = self.images / f"{guest}.qcow2"
+                disk.write_bytes(b"overlay")
+                result = self.lab(action, "cloud01")
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn("Restore the original", result.stderr)
+                self.assertEqual(disk.read_bytes(), b"overlay")
+                self.assertNotRegex(self.log.read_text(), "curl |virsh (destroy|undefine)")
+                disk.unlink()
+                self.base.touch()  # Also protect an empty base.
+
+    def test_bad_checksum_rejects_first_download(self):
+        self.tool("virsh")
+        self.base.unlink()
         self.tool("curl", 'if [ "$1" = -fL ]; then echo bad > "$3"; fi')
-        self.assert_untouched(self.lab("rebuild", "cloud01"))
+        result = self.lab("create", "cloud01")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("image checksum does not match", result.stderr)
         self.assertFalse(self.base.exists())
 
     def test_seed_cleanup_after_failure(self):
