@@ -190,12 +190,19 @@ install_vm() { # EXTRA VIRT-INSTALL OPTIONS...
     --disk "path=$disk,format=qcow2,bus=virtio" "$@"
 }
 
+require_no_files() {
+  local path
+  for path in "$disk" "$seed"; do
+    if [ -e "$path" ] || [ -L "$path" ]; then
+      die "$path exists without a managed $name VM. Inspect it before continuing. The file was left intact."
+    fi
+  done
+}
+
 create() (
   local key tmp options
   if exists; then die "$name already exists"; fi
-  if [ -e "$disk" ]; then
-    die "$disk is left over from an earlier VM. Remove it with: sudo host/lab.sh delete $name"
-  fi
+  require_no_files
   if [ "$1" = create ]; then networks; fi
 
   if [ "$name" = bm01 ]; then
@@ -236,10 +243,11 @@ delete() {
       virsh destroy "$name" >/dev/null || die "cannot stop $name, keeping its definition and disks"
     fi
     virsh undefine "$name" --nvram
-  elif [ "${1:-}" = rebuild ]; then
-    networks
+    rm -f "${DIR:?}/${name:?}.qcow2" "${DIR:?}/${name:?}-seed.iso"
+    return
   fi
-  rm -f "${DIR:?}/${name:?}.qcow2" "${DIR:?}/${name:?}-seed.iso"
+  require_no_files
+  if [ "${1:-}" = rebuild ]; then networks; fi
 }
 
 main() {

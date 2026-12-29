@@ -131,17 +131,52 @@ esac""")
                 self.assert_untouched(result)
                 self.assertIn("cannot reach libvirt", result.stderr)
 
-    def test_leftover_disk_can_be_cleaned_up(self):
-        # A failed create can leave a disk behind without a VM.
+    def test_unmanaged_files_block_create_delete_and_rebuild(self):
         self.tool("virsh")
-        for command in ("delete", "rebuild"):
-            with self.subTest(command=command):
-                (self.images / "cloud01.qcow2").touch()
-                self.assertIn("lab.sh delete cloud01", self.lab("create", "cloud01").stderr)
-                result = self.lab(command, "cloud01")
-                self.assertEqual(result.returncode, 0, result.stderr)
-                self.assertFalse((self.images / "cloud01.qcow2").exists())
+        broken_target = str(self.root / "missing")
+        for filename in ("cloud01.qcow2", "cloud01-seed.iso"):
+            path = self.images / filename
+            for kind in ("nonempty", "empty", "broken_symlink"):
+                if kind == "nonempty":
+                    path.write_bytes(b"keep")
+                elif kind == "empty":
+                    path.write_bytes(b"")
+                else:
+                    path.symlink_to(broken_target)
+                try:
+                    for command in ("create", "delete", "rebuild"):
+                        with self.subTest(file=filename, kind=kind, command=command):
+                            self.log.write_text("")
+                            result = self.lab(command, "cloud01")
+                            self.assertNotEqual(result.returncode, 0)
+                            self.assertIn(str(path), result.stderr)
+                            self.assertNotRegex(result.stderr.lower(), r"\b(rm|delete|remove)\b")
+                            self.assertNotRegex(
+                                self.log.read_text(),
+                                "virsh (destroy|undefine|net-define|net-start)|qemu-img create|cloud-localds|virt-install",
+                            )
+                            if kind == "broken_symlink":
+                                self.assertTrue(path.is_symlink())
+                                self.assertEqual(os.readlink(path), broken_target)
+                            elif kind == "nonempty":
+                                self.assertEqual(path.read_bytes(), b"keep")
+                            else:
+                                self.assertTrue(path.exists())
+                                self.assertEqual(path.read_bytes(), b"")
+                finally:
+                    path.unlink()
+
+    def test_clean_delete_is_idempotent_and_allows_creation(self):
+        self.tool("virsh")
+        for _ in range(2):
+            result = self.lab("delete", "cloud01")
+            self.assertEqual(result.returncode, 0, result.stderr)
         self.assertNotRegex(self.log.read_text(), "virsh (destroy|undefine)")
+        result = self.lab("create", "cloud01")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("qemu-img create", self.log.read_text())
+        self.assertIn("cloud-localds", self.log.read_text())
+        self.assertIn("virt-install --name cloud01", self.log.read_text())
 
     def test_foreign_vm_is_never_deleted(self):
         (self.images / "cloud01.qcow2").touch()
