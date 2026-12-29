@@ -40,8 +40,9 @@ host/openstack.sh
 
 - [Debian 13](https://www.debian.org/releases/trixie/release-notes/issues.en.html) skips `/etc/sysctl.conf` at boot. New deployments use `/etc/sysctl.d/90-kolla.conf`. Pulling this repo alone leaves existing guests unchanged.
 - If the VIP is missing, check `sysctl net.ipv4.ip_nonlocal_bind` and `sudo journalctl -b -u kolla-haproxy-container` on the controller. In the lab, the value reverted to `0` and HAProxy exhausted its retries. Restoring `1` and starting HAProxy let Keepalived assign the VIP again.
-- **Verified** — [The persistence change](https://github.com/labonsky/cloud-lab/pull/26) survived three graceful park and start cycles. All 11 Kolla settings persisted on the latest boot. The original instance reached its login prompt.
-- [Lifecycle #6](https://github.com/labonsky/lifecycle-cloud-lab#live-verification) passed all 20 startup checks without intervention using `cloud-lab` at `2697873` and `lifecycle-cloud-lab` at `78c366b`. The containers were already healthy on the first check.
+- **Verified (27 December 2026)** — [The persistence change](https://github.com/labonsky/cloud-lab/pull/26) survived three graceful park and start cycles. All 11 Kolla settings persisted on the last of those boots. The original instance reached its login prompt.
+- On 27 December 2026, [Lifecycle #6](https://github.com/labonsky/lifecycle-cloud-lab#live-verification) passed all 20 startup checks without intervention using `cloud-lab` at `2697873` and `lifecycle-cloud-lab` at `78c366b`. The containers were already healthy on the first check.
+- The [29 December 2026 cycle](https://labonsky.com/infrastructure/cloud-lab/virtualization#what-the-test-proves) verified base-image protection and Ironic exit status on later revisions.
 
 ## Open Horizon
 
