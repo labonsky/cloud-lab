@@ -23,9 +23,9 @@
 ## Park or restart the lab
 
 - Clone [lifecycle-cloud-lab](https://github.com/labonsky/lifecycle-cloud-lab) beside this repository. Run as the regular libvirt user on the host.
-- Stop [Basalt](https://labonsky.com/local-ai/basalt) before `start`. Keep all three VM definitions, including `bm01`, and leave the Redfish emulator running until `park`.
+- Stop [Basalt](https://labonsky.com/local-ai/inference-engines/basalt) before `start`. Keep all three VM definitions, including `bm01`, and leave the Redfish emulator running until `park`.
 - Use `bash ~/projects/lifecycle-cloud-lab/lifecycle.sh status` to check the lab. Replace `status` with `park` to shut it down or `start` to bring it back.
-- Both transitions finish with a PASS/WARN/FAIL report. Use `verify start` or `verify park` in place of `status` for a [read-only recheck](https://labonsky.com/infrastructure/virtualization#verify-the-lab-state).
+- Both transitions finish with a PASS/WARN/FAIL report. Use `verify start` or `verify park` in place of `status` for a [read-only recheck](https://labonsky.com/infrastructure/cloud-lab/virtualization#verify-the-lab-state).
 - Save work first. Disks and configuration stay in place. Leave the bare-metal target powered off and available in Ironic.
 
 ## Verify
