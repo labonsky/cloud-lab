@@ -180,6 +180,9 @@ bm node manage "$node" --wait 600 &&
 bm node show "$node" -c provision_state -c maintenance -c last_error
 ```
 
+- **30 December 2026** — An isolated controller copy enrolled a new virtual target with a blank 20 GiB disk and its own Redfish allowlist. Power, management and network validation passed.
+- The test node reached `manageable`, then `available`, then `manageable` again. Removing it and its port left the original IDs intact. The copy had `automated_clean = false`. We tested neither cleaning nor image deployment in this run.
+
 ## Check scheduling
 
 The first scheduling request failed with `NoValidHost`. Both compute services were up. The scheduler reported zero Placement candidates. A later check showed one free `CUSTOM_LAB` unit and one candidate. A replacement succeeded with the same flavor. The earlier cause remains unconfirmed.

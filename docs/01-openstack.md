@@ -44,6 +44,7 @@ host/openstack.sh
 - **Verified (27 December 2026)** — [The persistence change](https://github.com/labonsky/cloud-lab/pull/26) survived three graceful park and start cycles. All 11 Kolla settings persisted on the last of those boots. The original instance reached its login prompt.
 - On 27 December 2026, [Lifecycle #6](https://github.com/labonsky/lifecycle-cloud-lab#live-verification) passed all 20 startup checks without intervention using `cloud-lab` at `2697873` and `lifecycle-cloud-lab` at `78c366b`. The containers were already healthy on the first check.
 - The [29 December 2026 cycle](https://labonsky.com/infrastructure/cloud-lab/virtualization#what-the-test-proves) verified base-image protection and Ironic exit status on later revisions.
+- **30 December 2026** — After three abrupt VM power-offs during writes, an isolated KVM copy of the controller recovered all 1,487 records acknowledged after `fsync` (4 KiB each). The cloud resource IDs matched after each restart. The physical host stayed on.
 
 ## Open Horizon
 
@@ -110,4 +111,4 @@ sudo host/lab.sh rebuild cloud01 &&
 - During a Galaxy HTTP 503 outage, the lab used the collections bundled in Ansible 12.3.0 alongside the installed OpenStack collection. The new installer flag was tested offline.
 - After deployment, all 35 containers were running. Docker reported 30 healthy and five without a health status.
 - Nova scheduler, conductor and compute were enabled and up. Horizon showed `first-vm` active and running with a fixed IP and no key pair.
-- **Project 1 complete.** The serial log showed the Debian 13 login prompt. Cloud-init completion and SSH access inside `first-vm` remain unverified.
+- **Project 1 complete.** On 30 December 2026, `first-vm` was ACTIVE on nested KVM. Its serial log showed the cloud-init completion message and a Debian 13 login prompt. We did not check for cloud-init errors or log in over SSH.
