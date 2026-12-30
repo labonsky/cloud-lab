@@ -103,3 +103,5 @@ terraform -chdir=tenant destroy && openstack server list
 - After re-enabling scheduling and deleting `blocked`, the service was enabled and up. Both original instances were ACTIVE.
 - Terraform replaced one instance. The new server had a different UUID, passed the Debian boot check and produced a clean follow-up plan.
 - **Project 2 complete.** Terraform destroyed one resource. Only `first-vm` remained, still ACTIVE. Continue with [Project 3](03-ironic.md).
+- **30 December 2026** — Using separate state, Terraform 1.17.3 and OpenStack provider 3.6.0 created, replaced and destroyed the test instance. Both boots used KVM and printed `LAB_DEBIAN_READY`.
+- Replacement changed the server and port IDs. The follow-up plans showed no changes. Destroy restored the original server and port inventory.
